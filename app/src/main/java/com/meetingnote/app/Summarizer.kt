@@ -24,7 +24,7 @@ class Summarizer(
     /** 회의록 양식 (기본 / 공식 회의록) */
     private val style: MinutesStyle = MinutesStyle.STANDARD,
     /** 참석자 (쉼표 구분). 담당자·발언자 이름 표기에 사용 */
-    attendees: String = "",
+    private val attendees: String = "",
     /** 진행률·남은 시간 추정 (화면 표시용) */
     val tracker: SummaryTracker = SummaryTracker(30.0, 6.0),
 ) {
@@ -53,12 +53,12 @@ class Summarizer(
             append("The transcript comes from speech recognition, so some words may be wrong — interpret them from context.\n")
             append("Ignore sentences unrelated to the meeting flow (broadcast phrases, out-of-context lines) as recognition errors.\n")
             append("Do not turn simple questions, confirmations or remarks into decisions or action items.\n")
-            append("If there is almost no meeting content (mic test, brief chat), say so in one sentence in the Summary and write 'None' for the other sections.\n")
+            append("If there is almost no meeting content (mic test, brief chat), say so in one sentence in the ${MinutesFormat.firstHeading(style, true)} section and write 'None' for the other sections.\n")
             if (isNotes) {
                 // 긴 회의: 메모를 그대로 옮기면 길이 한도에 걸려 뒤 항목(결정·할 일·다음 회의)이 잘림 (2026-11-20, 31분 회의)
                 append(MinutesFormat.allSectionsRule(style, true))
             }
-            append(MinutesFormat.styleRule(style, true))
+            append(MinutesFormat.styleRule(style, true)).append(MinutesFormat.noHeaderRule(style, attendees, true))
             append(termsNote).append(attendeesNote)
             append("\n").append(minutesFormat).append("\n\n")
             append("Here is the $what.\n")
@@ -72,12 +72,12 @@ class Summarizer(
             append("녹취록은 음성인식 결과라 일부 단어가 틀릴 수 있으니 문맥에 맞게 해석하세요.\n")
             append("회의 흐름과 무관한 문장(방송 멘트, 앞뒤 맥락 없이 튀는 문장)은 음성인식 오류로 보고 무시하세요.\n")
             append("단순한 질문·확인·혼잣말을 결정 사항이나 할 일로 바꾸지 마세요.\n")
-            append("회의다운 내용이 거의 없으면(마이크 테스트, 짧은 잡담 등) 회의 요약에 그 사실을 한 문장으로 쓰고 나머지 항목은 '없음'으로 쓰세요.\n")
+            append("회의다운 내용이 거의 없으면(마이크 테스트, 짧은 잡담 등) ${MinutesFormat.firstHeading(style, false)}에 그 사실을 한 문장으로 쓰고 나머지 항목은 '없음'으로 쓰세요.\n")
             if (isNotes) {
                 // 긴 회의: 메모를 그대로 옮기면 길이 한도에 걸려 뒤 항목(결정·할 일·다음 회의)이 잘림 (2026-11-20, 31분 회의)
                 append(MinutesFormat.allSectionsRule(style, false))
             }
-            append(MinutesFormat.styleRule(style, false))
+            append(MinutesFormat.styleRule(style, false)).append(MinutesFormat.noHeaderRule(style, attendees, false))
             append(termsNote).append(attendeesNote)
             append("\n").append(minutesFormat).append("\n\n")
             append("다음은 $what 입니다.\n")
@@ -100,10 +100,16 @@ class Summarizer(
         append("\n").append(part)
     }
 
-    private val maxOut = 900
+    /**
+     * 최종 회의록 생성 한도. 공식 양식은 안건별 논의가 더해져 더 길다
+     * (2026-12-05 PC, 안건 4개 회의: 기본 한도 900에서는 911토큰이 필요해 끝이 잘림 → 1100)
+     */
+    private val maxOut = if (style == MinutesStyle.FORMAL) 1100 else 900
+    /** 최종 회의록 예상 생성 토큰 (남은 시간 추정용) */
+    private val finalGen = if (style == MinutesStyle.FORMAL) 600 else 380
     /** 참석자 안내·공식 양식으로 지시문이 길어진 만큼 녹취록 예산에서 뺀다 (기본 양식·참석자 없음이면 0) */
     private val extraTokens by lazy {
-        val notes = attendeesNote + MinutesFormat.styleRule(style, en)
+        val notes = attendeesNote + MinutesFormat.styleRule(style, en) + MinutesFormat.noHeaderRule(style, attendees, en)
         val formatDiff = if (style == MinutesStyle.STANDARD) 0
             else (llm.countTokens(minutesFormat) - llm.countTokens(MinutesFormat.body(MinutesStyle.STANDARD, en))).coerceAtLeast(0)
         (if (notes.isEmpty()) 0 else llm.countTokens(notes)) + formatDiff
@@ -122,10 +128,10 @@ class Summarizer(
 
         val allLines = transcript.indices
         if (llm.countTokens(full) <= singlePassBudget) {
-            val final = SummaryTracker.Step(SummaryTracker.Kind.FINAL, "회의록 작성", llm.countTokens(finalPrompt(full, false)), 380, allLines)
+            val final = SummaryTracker.Step(SummaryTracker.Kind.FINAL, "회의록 작성", llm.countTokens(finalPrompt(full, false)), finalGen, allLines)
             tracker.plan(listOf(final, SummaryTracker.Step(SummaryTracker.Kind.TITLE, "제목", 150, 16)))
             onProgress(Progress("회의록 작성", 1, 1))
-            val out = run(finalPrompt(full, false), maxOut, stats, onText, final)
+            val out = MinutesFormat.stripPreamble(run(finalPrompt(full, false), maxOut, stats, onText, final), style, en)
             return out to stats
         }
 
@@ -135,7 +141,7 @@ class Summarizer(
         val readSteps = chunks.mapIndexed { i, part ->
             SummaryTracker.Step(SummaryTracker.Kind.READ, "구간 ${i + 1}", llm.countTokens(mapPrompt(part, i + 1, chunks.size)), 200, ranges[i])
         }
-        val final = SummaryTracker.Step(SummaryTracker.Kind.FINAL, "회의록 작성", chunks.size * 220 + 700, 380)
+        val final = SummaryTracker.Step(SummaryTracker.Kind.FINAL, "회의록 작성", chunks.size * 220 + 700, finalGen)
         tracker.plan(readSteps + final + SummaryTracker.Step(SummaryTracker.Kind.TITLE, "제목", 150, 16))
         val notes = chunks.mapIndexed { i, part ->
             onProgress(Progress("구간 요약", i + 1, chunks.size + 1))
@@ -156,7 +162,7 @@ class Summarizer(
         }
         onProgress(Progress("회의록 작성", chunks.size + 1, chunks.size + 1))
         onText("")
-        val out = run(finalPrompt(merged, true), maxOut, stats, onText, final)
+        val out = MinutesFormat.stripPreamble(run(finalPrompt(merged, true), maxOut, stats, onText, final), style, en)
         return out to stats
     }
 

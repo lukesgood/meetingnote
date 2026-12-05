@@ -90,6 +90,7 @@ fun DetailScreen(id: String, onBack: () -> Unit, onOpenLive: () -> Unit) {
     var tab by remember { mutableIntStateOf(if (minutes != null) 0 else 1) }
     var confirmDelete by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
+    var askRemake by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
     var editText by remember(minutes) { mutableStateOf(minutes ?: "") }
 
@@ -224,7 +225,21 @@ fun DetailScreen(id: String, onBack: () -> Unit, onOpenLive: () -> Unit) {
         }
     }
 
-    if (renaming) MeetingInfoDialog(id, onDismiss = { renaming = false }, onSaved = { version++ })
+    if (renaming) MeetingInfoDialog(id, onDismiss = { renaming = false }, onSaved = { attendeesChanged ->
+        version++
+        // 참석자 이름은 회의록을 만들 때만 본문에 반영되므로, 이미 회의록이 있으면 다시 만들지 묻는다
+        if (attendeesChanged && minutes != null && transcript.isNotEmpty()) askRemake = true
+    })
+
+    if (askRemake) AlertDialog(
+        onDismissRequest = { askRemake = false },
+        title = { Text("회의록 다시 만들기") },
+        text = { Text("참석자가 바뀌었습니다. 머리말에는 바로 반영되지만, 본문의 담당자·발언자 이름은 회의록을 다시 만들어야 반영됩니다. 직접 고친 내용은 새 회의록으로 바뀝니다.") },
+        confirmButton = {
+            TextButton(enabled = !engine.busy, onClick = { askRemake = false; MeetingEngine.summarize(id); onOpenLive() }) { Text("다시 만들기") }
+        },
+        dismissButton = { TextButton(onClick = { askRemake = false }) { Text("나중에") } },
+    )
 
     if (confirmDelete) AlertDialog(
         onDismissRequest = { confirmDelete = false },

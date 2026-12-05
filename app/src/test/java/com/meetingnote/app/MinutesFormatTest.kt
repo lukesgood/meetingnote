@@ -60,6 +60,22 @@ class MinutesFormatTest {
         assertTrue(MinutesFormat.styleRule(MinutesStyle.FORMAL, false).contains("개조식"))
     }
 
+    @Test fun noHeaderRuleWhenFormalOrAttendees() {
+        assertEquals("", MinutesFormat.noHeaderRule(MinutesStyle.STANDARD, " , ", false))
+        assertTrue(MinutesFormat.noHeaderRule(MinutesStyle.STANDARD, "김팀장", false).contains("머리말"))
+        assertTrue(MinutesFormat.noHeaderRule(MinutesStyle.FORMAL, "", true).contains("header"))
+    }
+
+    @Test fun stripsModelWrittenHeader() {
+        // Gemma 4 E2B가 참석자 안내를 받고 실제로 붙였던 머리말
+        val out = "## 회의록\n\n**참석자:** 김팀장, 이대리\n\n## 회의 요약\n내용\n\n## 주요 논의 사항\n- a"
+        assertEquals("## 회의 요약\n내용\n\n## 주요 논의 사항\n- a", MinutesFormat.stripPreamble(out, MinutesStyle.STANDARD, false))
+        val ok = "## 1. 회의 안건\n1. a"
+        assertEquals(ok, MinutesFormat.stripPreamble(ok, MinutesStyle.FORMAL, false))
+        // 양식의 첫 제목이 없으면 건드리지 않음
+        assertEquals(out, MinutesFormat.stripPreamble(out, MinutesStyle.FORMAL, false))
+    }
+
     @Test fun firstSectionForTitle() {
         assertEquals("예산을 논의함.", MinutesFormat.firstSection("## 회의 요약\n예산을 논의함.\n\n## 주요 논의 사항\n- a"))
         assertEquals("1. 예산 확정\n2. 채널 검토", MinutesFormat.firstSection("## 1. 회의 안건\n1. 예산 확정\n2. 채널 검토\n\n## 2. 안건별 논의 내용\n### 2-1. 예산\n- a"))
@@ -73,5 +89,17 @@ class MinutesFormatTest {
         assertTrue(MinutesFormat.isEnglish("## 1. Agenda\n1. x"))
         assertFalse(MinutesFormat.isEnglish("## 1. 회의 안건\n1. x"))
         assertFalse(MinutesFormat.isEnglish(null))
+    }
+
+    @Test fun previewForHomeCard() {
+        assertEquals("예산을 **빼고** 논의함.".replace("**", ""), MinutesFormat.preview("## 회의 요약\n예산을 **빼고**\n논의함.\n\n## 주요 논의 사항\n- a"))
+        assertEquals("예산 확정 · 채널 검토", MinutesFormat.preview("## 1. 회의 안건\n1. 예산 확정\n2. 채널 검토\n\n## 2. 안건별 논의 내용\n### 2-1. 예산\n- a"))
+        assertEquals("Budget · Channels", MinutesFormat.preview("## 1. Agenda\n1. Budget\n2) Channels\n\n## 2. Discussion"))
+        assertEquals("제목 없는 글 둘째 줄", MinutesFormat.preview("제목 없는 글\n- 둘째 줄"))
+    }
+
+    @Test fun firstHeadingMatchesFormat() {
+        for (style in MinutesStyle.entries) for (en in listOf(false, true))
+            assertTrue(MinutesFormat.body(style, en).lines().first().contains(MinutesFormat.firstHeading(style, en)))
     }
 }

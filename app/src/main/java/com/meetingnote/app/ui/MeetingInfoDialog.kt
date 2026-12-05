@@ -22,7 +22,7 @@ import com.meetingnote.app.MeetingEngine
  * 장소·참석자는 회의록 머리말에 들어가고, 참석자 이름은 회의록을 만들 때 담당자·발언자 표기에 쓰인다.
  */
 @Composable
-fun MeetingInfoDialog(id: String, onDismiss: () -> Unit, onSaved: () -> Unit = {}) {
+fun MeetingInfoDialog(id: String, onDismiss: () -> Unit, onSaved: (attendeesChanged: Boolean) -> Unit = {}) {
     val repo = MeetingEngine.repo
     val meeting = remember(id) { repo.get(id) }
     if (meeting == null) { onDismiss(); return }
@@ -41,14 +41,15 @@ fun MeetingInfoDialog(id: String, onDismiss: () -> Unit, onSaved: () -> Unit = {
                     placeholder = { Text("예: 김팀장, 이대리, 박주임") })
                 Text(
                     "쉼표로 구분해 입력하세요. 장소·참석자는 회의록 머리말에 들어가고, 참석자 이름은 회의록을 만들 때 담당자·발언자 표기에 쓰입니다." +
-                        if (meeting.hasMinutes) " 이미 만든 회의록 본문에는 '회의록 다시 만들기'를 해야 반영됩니다." else "",
+                        if (meeting.hasMinutes) " 참석자를 바꾸면 회의록을 다시 만들지 물어봅니다." else "",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         },
         confirmButton = {
             TextButton(enabled = title.isNotBlank(), onClick = {
-                repo.updateInfo(id, title, place, attendees); onSaved(); onDismiss()
+                repo.updateInfo(id, title, place, attendees)
+                onSaved(repo.get(id)?.attendees != meeting.attendees); onDismiss()
             }) { Text("저장") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
