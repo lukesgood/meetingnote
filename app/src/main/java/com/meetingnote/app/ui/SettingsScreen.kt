@@ -79,6 +79,7 @@ import androidx.compose.material.icons.filled.Translate
 import com.meetingnote.app.DeviceInfo
 import com.meetingnote.app.ErrorReporter
 import com.meetingnote.app.MeetingEngine
+import com.meetingnote.app.MinutesStyle
 import com.meetingnote.app.ModelCatalog
 import com.meetingnote.app.ModelSpec
 import kotlinx.coroutines.Dispatchers
@@ -393,6 +394,7 @@ private fun LanguageCard(tick: Int) {
     val settings = MeetingEngine.settings
     var interpret by remember { mutableStateOf(settings.interpret) }
     var lang by remember { mutableStateOf(settings.minutesLang) }
+    var style by remember { mutableStateOf(settings.minutesStyle) }
     SectionCard(Icons.Default.Translate, "통역 · 회의록 언어", "한국어와 영어가 섞인 회의를 실시간으로 통역합니다.") {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -430,6 +432,20 @@ private fun LanguageCard(tick: Int) {
             }
         }
         Hint("녹취록이 한·영 혼합이어도 선택한 언어로 회의록과 제목을 작성합니다.")
+        HorizontalDivider()
+        Text("회의록 양식", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(MinutesStyle.STANDARD to "기본", MinutesStyle.FORMAL to "공식 회의록").forEach { (st, label) ->
+                androidx.compose.material3.FilterChip(
+                    selected = style == st, onClick = { style = st; settings.minutesStyle = st },
+                    label = { Text(label) },
+                )
+            }
+        }
+        Hint(
+            if (style == MinutesStyle.FORMAL) "안건 · 안건별 논의 · 결정 사항 · 향후 조치 사항 · 기타 순서의 개조식(~함, ~하기로 함) 회의록입니다. 새로 만드는 회의록부터 적용됩니다."
+            else "회의 요약 · 주요 논의 · 결정 사항 · 할 일 · 다음 회의 순서의 회의록입니다."
+        )
     }
 }
 

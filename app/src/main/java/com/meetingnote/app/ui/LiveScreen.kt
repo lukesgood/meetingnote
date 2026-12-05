@@ -38,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -67,6 +68,9 @@ fun LiveScreen(onDone: (String?) -> Unit, onBack: () -> Unit) {
         else if (wasBusy && s.phase == Phase.IDLE) onDone(s.meetingId)
     }
 
+    var editInfo by remember { mutableStateOf(false) }
+    if (editInfo) s.meetingId?.let { MeetingInfoDialog(it, onDismiss = { editInfo = false }) }
+
     Scaffold(topBar = {
         TopAppBar(
             title = {
@@ -83,6 +87,11 @@ fun LiveScreen(onDone: (String?) -> Unit, onBack: () -> Unit) {
                 )
             },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "뒤로") } },
+            actions = {
+                // 회의록을 쓰기 전까지: 참석자·장소를 미리 넣어 두면 회의록에 반영됨
+                if (s.meetingId != null && s.phase != Phase.SUMMARIZING && s.phase != Phase.IDLE && s.phase != Phase.ERROR)
+                    TextButton(onClick = { editInfo = true }) { Text("회의 정보") }
+            },
         )
     }) { pad ->
         // 반응형 기준

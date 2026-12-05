@@ -65,6 +65,8 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Spellcheck
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Event
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import com.meetingnote.app.MeetingEngine
@@ -101,8 +103,8 @@ fun DetailScreen(id: String, onBack: () -> Unit, onOpenLive: () -> Unit) {
             actions = {
                 IconButton(onClick = {
                     val text = buildString {
-                        appendLine("# ${meeting.title}"); appendLine()
-                        appendLine(minutes ?: "")
+                        // 머리말(일시·장소·참석자)은 회의 정보로 앱이 채움
+                        appendLine(repo.minutesDocument(meeting, minutes, en = MeetingEngine.settings.minutesLang == "en"))
                         appendLine(); appendLine("---"); appendLine("## 녹취록")
                         transcript.forEach {
                             appendLine("[${formatTime(it.startMs)}] ${it.text}")
@@ -115,7 +117,7 @@ fun DetailScreen(id: String, onBack: () -> Unit, onOpenLive: () -> Unit) {
                         "회의록 공유"
                     ))
                 }) { Icon(Icons.Default.Share, "공유") }
-                IconButton(onClick = { renaming = true }) { Icon(Icons.Default.Edit, "제목 수정") }
+                IconButton(onClick = { renaming = true }) { Icon(Icons.Default.Edit, "회의 정보 수정") }
                 IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Default.Delete, "삭제") }
             },
         )
@@ -131,11 +133,18 @@ fun DetailScreen(id: String, onBack: () -> Unit, onOpenLive: () -> Unit) {
                 val c = MaterialTheme.colorScheme
                 Badge(Icons.Default.Event, formatDate(meeting.createdAt), c.surfaceContainerHigh, c.onSurface)
                 Badge(Icons.Default.Schedule, formatTime(meeting.durationMs), c.surfaceContainerHigh, c.onSurface)
+                if (meeting.place.isNotBlank()) Badge(Icons.Default.Place, meeting.place, c.surfaceContainerHigh, c.onSurface)
+                if (meeting.attendees.isNotBlank()) Badge(Icons.Default.Group, meeting.attendees, c.surfaceContainerHigh, c.onSurface)
                 meeting.sttModel?.let { Badge(Icons.Default.GraphicEq, "인식 " + it.substringBefore(" ("), c.surfaceContainerHigh, c.onSurface) }
                 meeting.modelUsed?.let { Badge(Icons.Default.AutoAwesome, "요약 " + it.substringBefore(" ("), c.surfaceContainerHigh, c.onSurface) }
                 meeting.stats?.let { Badge(null, it, c.surfaceContainerHigh, c.onSurfaceVariant) }
                 if (meeting.termFixes > 0) Badge(Icons.Default.Spellcheck, "용어 ${meeting.termFixes}곳 교정", c.surfaceContainerHigh, c.onSurface)
             }
+            if (meeting.place.isBlank() && meeting.attendees.isBlank()) Text(
+                "장소·참석자 입력",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.clickable { renaming = true },
+            )
             if (meeting.termFixes > 0) Text(
                 "용어 사전에 맞춰 녹취록의 잘못 인식된 표기를 고쳤습니다. 교정 되돌리기",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
@@ -165,7 +174,7 @@ fun DetailScreen(id: String, onBack: () -> Unit, onOpenLive: () -> Unit) {
                             } else {
                                 TextButton(onClick = {
                                     ctx.getSystemService(android.content.ClipboardManager::class.java)
-                                        .setPrimaryClip(android.content.ClipData.newPlainText(meeting.title, minutes))
+                                        .setPrimaryClip(android.content.ClipData.newPlainText(meeting.title, repo.minutesDocument(meeting, minutes)))
                                 }) { Icon(Icons.Default.ContentCopy, null); Text(" 복사") }
                                 TextButton(enabled = !engine.busy, onClick = { editing = true }) {
                                     Icon(Icons.Default.Edit, null); Text(" 편집")
@@ -215,20 +224,7 @@ fun DetailScreen(id: String, onBack: () -> Unit, onOpenLive: () -> Unit) {
         }
     }
 
-    if (renaming) {
-        var t by remember { mutableStateOf(meeting.title) }
-        AlertDialog(
-            onDismissRequest = { renaming = false },
-            title = { Text("제목 수정") },
-            text = { OutlinedTextField(t, { t = it }, singleLine = true) },
-            confirmButton = {
-                TextButton(enabled = t.isNotBlank(), onClick = {
-                    repo.save(meeting.copy(title = t.trim(), titleEdited = true)); renaming = false; version++
-                }) { Text("저장") }
-            },
-            dismissButton = { TextButton(onClick = { renaming = false }) { Text("취소") } },
-        )
-    }
+    if (renaming) MeetingInfoDialog(id, onDismiss = { renaming = false }, onSaved = { version++ })
 
     if (confirmDelete) AlertDialog(
         onDismissRequest = { confirmDelete = false },

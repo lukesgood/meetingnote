@@ -35,6 +35,10 @@ data class Meeting(
     val recovered: Boolean = false,
     /** 용어 사전으로 교정한 곳 수 (원본은 transcript_raw.json) */
     val termFixes: Int = 0,
+    /** 회의 장소 (회의록 머리말) */
+    val place: String = "",
+    /** 참석자 (쉼표 구분. 회의록 머리말과 담당자·발언자 이름 표기에 사용) */
+    val attendees: String = "",
 )
 
 /** 회의별 디렉터리: meta.json, audio.wav, transcript.json, minutes.md */
@@ -64,6 +68,7 @@ class MeetingRepository(context: Context) {
             .put("modelUsed", m.modelUsed ?: JSONObject.NULL).put("sttModel", m.sttModel ?: JSONObject.NULL).put("stats", m.stats ?: JSONObject.NULL)
             .put("titleEdited", m.titleEdited).put("recording", m.recording).put("recovered", m.recovered)
             .put("termFixes", m.termFixes)
+            .put("place", m.place).put("attendees", m.attendees)
         metaFile(m.id).writeText(o.toString(2))
     }
 
@@ -84,6 +89,8 @@ class MeetingRepository(context: Context) {
             recording = o.optBoolean("recording"),
             recovered = o.optBoolean("recovered"),
             termFixes = o.optInt("termFixes"),
+            place = o.optString("place"),
+            attendees = o.optString("attendees"),
         )
     }
 
@@ -164,6 +171,26 @@ class MeetingRepository(context: Context) {
             }
         }
     }
+
+    /**
+     * 회의 정보 수정. 녹음·요약 중에도 호출되므로 저장된 최신 값을 다시 읽어 해당 항목만 바꾼다.
+     * 제목이 바뀌면 자동 제목 생성을 끈다.
+     */
+    @Synchronized
+    fun updateInfo(id: String, title: String, place: String, attendees: String) {
+        val m = get(id) ?: return
+        val t = title.trim().ifEmpty { m.title }
+        save(m.copy(title = t, titleEdited = m.titleEdited || t != m.title, place = place.trim(),
+            attendees = MinutesFormat.attendeeList(attendees).joinToString(", ")))
+    }
+
+    /** 머리말(회의 정보) + 회의록 본문. 머리말 언어는 본문 언어를 따름 (회의록이 없으면 [en]) */
+    fun minutesDocument(m: Meeting, minutes: String? = loadMinutes(m.id), en: Boolean = false): String =
+        MinutesFormat.document(
+            MinutesFormat.header(m.title, m.createdAt, m.durationMs, m.place, m.attendees,
+                en = if (minutes.isNullOrBlank()) en else MinutesFormat.isEnglish(minutes)),
+            minutes,
+        )
 
     fun loadMinutes(id: String): String? = minutesFile(id).takeIf { it.exists() }?.readText()
     fun saveMinutes(id: String, text: String) = minutesFile(id).writeText(text)
