@@ -1,5 +1,6 @@
 package com.meetingnote.app.ui
 
+import com.meetingnote.app.MinutesFormat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -92,15 +93,8 @@ fun Badge(icon: ImageVector?, label: String, bg: Color, fg: Color) {
     }
 }
 
-/** 회의록의 '회의 요약' 단락을 한 줄 미리보기로 (마크다운 기호 제거) */
-fun summaryPreview(md: String): String {
-    val lines = md.lines()
-    val start = lines.indexOfFirst { it.trimStart().startsWith("#") && (it.contains("요약") || it.contains("Summary")) }
-    val body = if (start >= 0) lines.drop(start + 1).takeWhile { !it.trimStart().startsWith("#") }
-               else lines.filterNot { it.trimStart().startsWith("#") }
-    return body.joinToString(" ") { it.trim().removePrefix("- ").removePrefix("* ") }
-        .replace("**", "").replace(Regex("\\s+"), " ").trim()
-}
+/** 회의록의 '회의 요약' 단락(공식 양식은 '회의 안건' 목록)을 한 줄 미리보기로 (마크다운 기호 제거) */
+fun summaryPreview(md: String): String = MinutesFormat.preview(md)
 
 /** 날짜 묶음 이름: 오늘 · 어제 · 이번 주 · 그 이전은 월 단위 */
 fun dateGroup(ms: Long, now: Long = System.currentTimeMillis()): String {

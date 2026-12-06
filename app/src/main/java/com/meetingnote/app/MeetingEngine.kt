@@ -829,6 +829,7 @@ object MeetingEngine {
                 ?: run { releaseSharedLlm(); loadLlm(spec) }
             val speed = DeviceCheck.llmSpeed(spec)
             val s = Summarizer(llm, spec, vocabulary = settings.vocabulary, lang = settings.minutesLang,
+                style = settings.minutesStyle, attendees = repo.get(id)?.attendees.orEmpty(),
                 tracker = SummaryTracker(speed.promptTps, speed.genTps)).also { summarizer = it }
             val (minutes, stats) = s.summarize(
                 transcript,
@@ -943,6 +944,10 @@ class Settings(context: Context) {
     var minutesLang: String
         get() = prefs.getString("minutes_lang", "ko") ?: "ko"
         set(v) = prefs.edit().putString("minutes_lang", v).apply()
+    /** 회의록 양식: 기본 / 공식 회의록(안건별 논의, 개조식) */
+    var minutesStyle: MinutesStyle
+        get() = MinutesStyle.from(prefs.getString("minutes_style", null))
+        set(v) = prefs.edit().putString("minutes_style", v.key).apply()
     /** 회의 후 정밀 인식 (large-v3-turbo 모델이 있을 때) */
     var refine: Boolean
         get() = prefs.getBoolean("refine", true)
