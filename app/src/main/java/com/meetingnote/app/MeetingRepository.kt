@@ -184,6 +184,17 @@ class MeetingRepository(context: Context) {
             attendees = MinutesFormat.attendeeList(attendees).joinToString(", ")))
     }
 
+    /**
+     * 회의록 작성 결과 저장. 회의 정보 수정([updateInfo])과 겹쳐도 덮어쓰지 않도록 최신 값을 다시 읽어 해당 항목만 바꾼다.
+     * [autoTitle]은 그 사이 사용자가 제목을 바꾸지 않았을 때만 적용.
+     */
+    @Synchronized
+    fun updateSummaryResult(id: String, modelUsed: String, stats: String, autoTitle: String?) {
+        val m = get(id) ?: return
+        save(m.copy(hasMinutes = true, modelUsed = modelUsed, stats = stats,
+            title = if (autoTitle != null && !m.titleEdited) autoTitle else m.title))
+    }
+
     /** 머리말(회의 정보) + 회의록 본문. 머리말 언어는 본문 언어를 따름 (회의록이 없으면 [en]) */
     fun minutesDocument(m: Meeting, minutes: String? = loadMinutes(m.id), en: Boolean = false): String =
         MinutesFormat.document(

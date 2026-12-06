@@ -96,6 +96,8 @@ class MinutesFormatTest {
         assertEquals("예산 확정 · 채널 검토", MinutesFormat.preview("## 1. 회의 안건\n1. 예산 확정\n2. 채널 검토\n\n## 2. 안건별 논의 내용\n### 2-1. 예산\n- a"))
         assertEquals("Budget · Channels", MinutesFormat.preview("## 1. Agenda\n1. Budget\n2) Channels\n\n## 2. Discussion"))
         assertEquals("제목 없는 글 둘째 줄", MinutesFormat.preview("제목 없는 글\n- 둘째 줄"))
+        // 공식 양식 소제목에 '요약'이 있어도 안건 목록을 보여 줌
+        assertEquals("예산 확정 · 채널 검토", MinutesFormat.preview("## 1. 회의 안건\n1. 예산 확정\n2. 채널 검토\n\n## 2. 안건별 논의 내용\n### 2-1. 예산 요약\n- a"))
     }
 
     @Test fun firstHeadingMatchesFormat() {

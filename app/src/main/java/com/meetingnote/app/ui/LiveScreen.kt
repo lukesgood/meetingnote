@@ -69,6 +69,10 @@ fun LiveScreen(onDone: (String?) -> Unit, onBack: () -> Unit) {
     }
 
     var editInfo by remember { mutableStateOf(false) }
+    // 회의록 작성이 시작되면 열린 회의 정보 창을 닫는다 (이후 수정은 이번 회의록에 반영되지 않으므로 상세 화면에서)
+    LaunchedEffect(s.phase) {
+        if (s.phase == Phase.SUMMARIZING || s.phase == Phase.IDLE || s.phase == Phase.ERROR) editInfo = false
+    }
     if (editInfo) s.meetingId?.let { MeetingInfoDialog(it, onDismiss = { editInfo = false }) }
 
     Scaffold(topBar = {

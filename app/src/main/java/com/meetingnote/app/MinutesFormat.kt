@@ -210,7 +210,8 @@ object MinutesFormat {
         fun clean(ls: List<String>, sep: String) = ls.map {
             it.trim().removePrefix("- ").removePrefix("* ").replace(listNumber, "").replace("**", "").trim()
         }.filter { it.isNotEmpty() }.joinToString(sep).replace(spaces, " ").trim()
-        val summary = lines.indexOfFirst { isHeading(it) && (it.contains("요약") || it.contains("Summary")) }
+        // '## ' 수준 제목만 (공식 양식의 '### 2-3. 예산 요약' 같은 소제목을 요약 항목으로 잘못 잡지 않도록)
+        val summary = lines.indexOfFirst { it.startsWith("## ") && (it.contains("요약") || it.contains("Summary")) }
         if (summary >= 0) return clean(lines.drop(summary + 1).takeWhile { !isHeading(it) }, " ")
         val first = lines.indexOfFirst { isHeading(it) }
         if (first >= 0) return clean(lines.drop(first + 1).takeWhile { !isHeading(it) }, " · ")

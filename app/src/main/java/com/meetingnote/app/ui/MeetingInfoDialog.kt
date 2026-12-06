@@ -9,6 +9,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -25,7 +26,11 @@ import com.meetingnote.app.MeetingEngine
 fun MeetingInfoDialog(id: String, onDismiss: () -> Unit, onSaved: (attendeesChanged: Boolean) -> Unit = {}) {
     val repo = MeetingEngine.repo
     val meeting = remember(id) { repo.get(id) }
-    if (meeting == null) { onDismiss(); return }
+    if (meeting == null) {
+        // 그리는 중에 상태를 바꾸지 않도록 효과로 닫는다
+        LaunchedEffect(id) { onDismiss() }
+        return
+    }
     var title by remember { mutableStateOf(meeting.title) }
     var place by remember { mutableStateOf(meeting.place) }
     var attendees by remember { mutableStateOf(meeting.attendees) }

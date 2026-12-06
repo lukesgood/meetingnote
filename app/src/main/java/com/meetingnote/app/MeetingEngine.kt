@@ -844,18 +844,19 @@ object MeetingEngine {
             val genMs = stats.sumOf { it.genMs }
             val statText = "총 ${totalSec}초 · 생성 ${genTok}토큰 (%.1f tok/s)".format(if (genMs > 0) genTok * 1000.0 / genMs else 0.0)
             repo.saveMinutes(id, minutes)
-            var meeting = repo.get(id)?.copy(hasMinutes = true, modelUsed = spec.title, stats = statText)
             // 사용자가 제목을 바꾸지 않았으면 회의록으로 제목 자동 생성
-            if (meeting != null && !meeting.titleEdited) {
+            val before = repo.get(id)
+            val autoTitle = if (before != null && !before.titleEdited) {
                 _state.update { it.copy(summaryStage = "제목 만드는 중…") }
                 runCatching { s.makeTitle(minutes) }.getOrNull()?.let { t ->
                     val date = if (settings.minutesLang == "en")
-                        java.text.SimpleDateFormat("MMM d", java.util.Locale.ENGLISH).format(java.util.Date(meeting!!.createdAt))
-                    else java.text.SimpleDateFormat("M월 d일", java.util.Locale.KOREAN).format(java.util.Date(meeting!!.createdAt))
-                    meeting = meeting!!.copy(title = "$date · $t")
+                        java.text.SimpleDateFormat("MMM d", java.util.Locale.ENGLISH).format(java.util.Date(before.createdAt))
+                    else java.text.SimpleDateFormat("M월 d일", java.util.Locale.KOREAN).format(java.util.Date(before.createdAt))
+                    "$date · $t"
                 }
-            }
-            meeting?.let { repo.save(it) }
+            } else null
+            // 제목 생성(수 초) 동안 사용자가 회의 정보를 바꿨을 수 있으므로 저장 직전에 다시 읽어 요약 결과 항목만 바꾼다
+            repo.updateSummaryResult(id, modelUsed = spec.title, stats = statText, autoTitle = autoTitle)
             Log.i(TAG, "summary done: $statText")
             if (finish) finishIdle()
             SummaryResult.DONE
