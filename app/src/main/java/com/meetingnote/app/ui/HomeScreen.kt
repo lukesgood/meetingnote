@@ -269,7 +269,10 @@ fun HomeScreen(onRecord: () -> Unit, onOpen: (String) -> Unit, onOpenLive: () ->
                         color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                 }
                 items(list, key = { it.id }) { m ->
-                    MeetingCard(m, previews[m.id] ?: "", onClick = { onOpen(m.id) })
+                    // 진행 중인 회의는 상세 화면 대신 진행 화면으로
+                    MeetingCard(m, previews[m.id] ?: "", onClick = {
+                        if (state.busy && state.meetingId == m.id) onOpenLive() else onOpen(m.id)
+                    })
                 }
             }
         }

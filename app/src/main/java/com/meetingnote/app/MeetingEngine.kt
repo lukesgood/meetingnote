@@ -474,55 +474,79 @@ object MeetingEngine {
         val id = _state.value.meetingId ?: return
         _state.update { it.copy(phase = Phase.FINISHING_STT, message = "남은 음성 인식 중…") }
         scope.launch {
-            r.stop(); recorder = null
-            recordingActive = false
             val pre = preRefine; preRefine = null
-            transcriber?.finish(); transcriber = null
-            finishInterpreter()
-            val lines = _state.value.lines
-            repo.saveTranscript(id, lines)
-            repo.get(id)?.let { repo.save(it.copy(durationMs = r.samplesWritten * 1000 / AudioRecorder.SAMPLE_RATE, recording = false)) }
-            applyTermFixes(id)
-            if (pre == null) releaseWhisper()     // 미리 인식 중이면 그쪽이 모델을 쓰고 있음 (끝나면 스스로 해제)
-            // 실시간 인식을 안 했거나 도중에 멈췄으면 녹음 전체 인식은 필수 (정밀 모델 없으면 기본 모델)
-            val liveFull = liveSpec != null && !liveStopped
-            val refine = if (!liveFull && !settings.interpret) true
-                else shouldRefine(lines, liveTurbo = liveSpec == ModelCatalog.REFINER)
-            // 회의록 먼저 보기: 정밀 인식을 기다리지 않고 실시간 녹취록으로 먼저 작성하고, 정밀 인식 뒤 다시 작성
-            val quick = liveFull && refine && autoSummarize && settings.quickMinutes && lines.isNotEmpty() && models.isReady(settings.llm)
-            // 먼저 만드는 회의록이 실패하거나 중단돼도 정밀 인식은 계속한다 (녹취록 정확도가 더 중요)
-            val first = if (quick) summarizeInternal(id, finish = false) else SummaryResult.FAILED
-            var refined = false
             try {
-                refined = when {
-                    pre != null -> {
-                        // 녹음 중 미리 인식한 작업에 남은 부분을 맡기고 진행을 화면에 표시
-                        refineShown = true
-                        _state.update { it.copy(phase = Phase.REFINING, message = "남은 부분 인식 중…", preRecognizedMs = null) }
-                        try { pre.await() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) {
-                            Log.e(TAG, "pre-recognition failed, refining from start", e); ErrorReporter.recordError(e)
-                            runCatching { withContext(inference) { releaseWhisper() } }
-                            refineInternal(id, postSttSpec())
-                        }
-                    }
-                    refine -> refineInternal(id, if (liveFull) ModelCatalog.REFINER else postSttSpec())
-                    else -> false
-                }
+                finishRecording(r, id, pre, autoSummarize)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Throwable) {
-                // 정밀 인식이 실패해도 실시간 녹취록으로 회의록은 만든다
-                Log.e(TAG, "refine failed", e); ErrorReporter.recordError(e)
-                runCatching { releaseWhisper() }
-                _state.update { it.copy(refineFraction = null, refineEtaSec = null, message = null) }
+                // 저장·인식 중 예외 (2026-12-08: 녹음 중 회의 폴더가 지워져 녹취록 저장에서 앱이 종료됐음).
+                // 앱을 죽이지 않고, 미리 인식 작업을 멈추고 모델을 정리한 뒤 오류로 표시한다.
+                // inference는 단일 스레드라 releaseWhisper는 미리 인식의 현재 구간이 끝난 뒤 실행되고, 취소된 작업은 다음 단계로 넘어가지 않는다
+                pre?.cancel()
+                runCatching { withContext(inference) { releaseWhisper() } }
+                fail(e)
             }
-            val finalLines = _state.value.lines
-            when {
-                // 사용자가 요약을 중단했으면 정밀 인식 뒤에도 다시 쓰지 않음
-                first == SummaryResult.CANCELLED -> { releaseSharedLlm(); finishIdle() }
-                // 녹취록이 그대로면 먼저 만든 회의록 유지
-                first == SummaryResult.DONE && !refined -> { releaseSharedLlm(); finishIdle() }
-                autoSummarize && finalLines.isNotEmpty() -> summarizeInternal(id)
-                else -> { releaseSharedLlm(); finishIdle() }
+        }
+    }
+
+    /** 녹음 종료 후 처리: 남은 인식 → 녹취록 저장 → 정밀 인식 → 회의록 */
+    private suspend fun finishRecording(r: AudioRecorder, id: String, pre: kotlinx.coroutines.Deferred<Boolean>?, autoSummarize: Boolean) {
+        r.stop(); recorder = null
+        recordingActive = false
+        transcriber?.finish(); transcriber = null
+        finishInterpreter()
+        if (repo.get(id) == null) {
+            // 녹음 중에 회의가 삭제됨: 저장·인식·요약 없이 정리하고 홈으로 (meetingId를 비워 삭제된 회의 화면으로 가지 않게)
+            ErrorReporter.trail("녹음 중 회의 삭제됨")
+            pre?.cancel()
+            withContext(inference) { releaseWhisper(); releaseSharedLlm() }
+            _state.value = EngineState()
+            return
+        }
+        val lines = _state.value.lines
+        repo.saveTranscript(id, lines)
+        repo.get(id)?.let { repo.save(it.copy(durationMs = r.samplesWritten * 1000 / AudioRecorder.SAMPLE_RATE, recording = false)) }
+        applyTermFixes(id)
+        if (pre == null) releaseWhisper()     // 미리 인식 중이면 그쪽이 모델을 쓰고 있음 (끝나면 스스로 해제)
+        // 실시간 인식을 안 했거나 도중에 멈췄으면 녹음 전체 인식은 필수 (정밀 모델 없으면 기본 모델)
+        val liveFull = liveSpec != null && !liveStopped
+        val refine = if (!liveFull && !settings.interpret) true
+            else shouldRefine(lines, liveTurbo = liveSpec == ModelCatalog.REFINER)
+        // 회의록 먼저 보기: 정밀 인식을 기다리지 않고 실시간 녹취록으로 먼저 작성하고, 정밀 인식 뒤 다시 작성
+        val quick = liveFull && refine && autoSummarize && settings.quickMinutes && lines.isNotEmpty() && models.isReady(settings.llm)
+        // 먼저 만드는 회의록이 실패하거나 중단돼도 정밀 인식은 계속한다 (녹취록 정확도가 더 중요)
+        val first = if (quick) summarizeInternal(id, finish = false) else SummaryResult.FAILED
+        var refined = false
+        try {
+            refined = when {
+                pre != null -> {
+                    // 녹음 중 미리 인식한 작업에 남은 부분을 맡기고 진행을 화면에 표시
+                    refineShown = true
+                    _state.update { it.copy(phase = Phase.REFINING, message = "남은 부분 인식 중…", preRecognizedMs = null) }
+                    try { pre.await() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) {
+                        Log.e(TAG, "pre-recognition failed, refining from start", e); ErrorReporter.recordError(e)
+                        runCatching { withContext(inference) { releaseWhisper() } }
+                        refineInternal(id, postSttSpec())
+                    }
+                }
+                refine -> refineInternal(id, if (liveFull) ModelCatalog.REFINER else postSttSpec())
+                else -> false
             }
+        } catch (e: Throwable) {
+            // 정밀 인식이 실패해도 실시간 녹취록으로 회의록은 만든다
+            Log.e(TAG, "refine failed", e); ErrorReporter.recordError(e)
+            runCatching { releaseWhisper() }
+            _state.update { it.copy(refineFraction = null, refineEtaSec = null, message = null) }
+        }
+        val finalLines = _state.value.lines
+        when {
+            // 사용자가 요약을 중단했으면 정밀 인식 뒤에도 다시 쓰지 않음
+            first == SummaryResult.CANCELLED -> { releaseSharedLlm(); finishIdle() }
+            // 녹취록이 그대로면 먼저 만든 회의록 유지
+            first == SummaryResult.DONE && !refined -> { releaseSharedLlm(); finishIdle() }
+            autoSummarize && finalLines.isNotEmpty() -> summarizeInternal(id)
+            else -> { releaseSharedLlm(); finishIdle() }
         }
     }
 

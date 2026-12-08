@@ -218,7 +218,7 @@ fun DeviceCheckBanner(tick: Int, onOpenSettings: () -> Unit, onDismissed: () -> 
                         style = MaterialTheme.typography.bodySmall)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         TextButton(onClick = { DeviceCheck.dismissSuggestion(); closed++; onDismissed() }) { Text("나중에") }
-                        Button(onClick = { MeetingEngine.runDeviceCheck() }, enabled = !MeetingEngine.state.value.busy) { Text("점검 실행") }
+                        Button(onClick = { MeetingEngine.runDeviceCheck() }, enabled = !MeetingEngine.state.collectAsState().value.busy) { Text("점검 실행") }
                     }
                 }
             }

@@ -89,6 +89,7 @@ object ErrorReporter {
         prefs.edit().putLong("seen_exit_ts", System.currentTimeMillis()).apply()
     }
 
+    @androidx.annotation.RequiresApi(30)
     private fun isAbnormal(i: ApplicationExitInfo): Boolean = when (i.reason) {
         ApplicationExitInfo.REASON_CRASH, ApplicationExitInfo.REASON_CRASH_NATIVE, ApplicationExitInfo.REASON_ANR -> true
         // 메모리 부족 종료는 녹음/처리 중(포그라운드 서비스 이상)일 때만 의미 있음
@@ -97,6 +98,7 @@ object ErrorReporter {
         else -> false
     }
 
+    @androidx.annotation.RequiresApi(30)
     private fun describe(i: ApplicationExitInfo): Crash {
         val trace = runCatching { i.traceInputStream?.use { it.readBytes(2_000_000) } }.getOrNull()
         return when (i.reason) {

@@ -87,6 +87,8 @@ fun DetailScreen(id: String, onBack: () -> Unit, onOpenLive: () -> Unit) {
     // 대기 중인 번역이 있을 때만 '번역 중…' (interpreting은 회의가 끝나도 꺼지지 않으므로 쓰지 않는다.
     // 대기 0이면 번역 없는 문장은 실패·빈 결과)
     val translatingNow = engine.meetingId == id && engine.translatePending > 0
+    // 이 회의를 녹음·인식·요약하는 중이면 삭제할 수 없다 (폴더가 지워지면 녹음 종료 시 저장할 곳이 없음)
+    val inProgress = engine.busy && engine.meetingId == id
     var tab by remember { mutableIntStateOf(if (minutes != null) 0 else 1) }
     var confirmDelete by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
@@ -119,7 +121,7 @@ fun DetailScreen(id: String, onBack: () -> Unit, onOpenLive: () -> Unit) {
                     ))
                 }) { Icon(Icons.Default.Share, "공유") }
                 IconButton(onClick = { renaming = true }) { Icon(Icons.Default.Edit, "회의 정보 수정") }
-                IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Default.Delete, "삭제") }
+                IconButton(enabled = !inProgress, onClick = { confirmDelete = true }) { Icon(Icons.Default.Delete, "삭제") }
             },
         )
     }) { pad ->
@@ -245,7 +247,9 @@ fun DetailScreen(id: String, onBack: () -> Unit, onOpenLive: () -> Unit) {
         onDismissRequest = { confirmDelete = false },
         title = { Text("회의 삭제") },
         text = { Text("녹음, 녹취록, 회의록이 모두 삭제됩니다.") },
-        confirmButton = { TextButton(onClick = { repo.delete(id); confirmDelete = false; onBack() }) { Text("삭제") } },
+        confirmButton = {
+            TextButton(enabled = !inProgress, onClick = { repo.delete(id); confirmDelete = false; onBack() }) { Text("삭제") }
+        },
         dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("취소") } },
     )
 }
