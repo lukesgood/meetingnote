@@ -2,6 +2,11 @@ package com.meetingnote.app.ui
 
 import com.meetingnote.app.MinutesFormat
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,6 +19,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.FiberManualRecord
+import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Card
@@ -37,18 +44,31 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-/** 홈 목록의 회의 카드: 상태 배지 · 시각/길이 · 제목 · 회의 요약 미리보기 */
+/** 진행 중인 회의의 상태 (홈 카드 표시용) */
+enum class ActiveState(val label: String) { RECORDING("녹음 중"), PROCESSING("처리 중") }
+
+/**
+ * 홈 목록의 회의 카드: 상태 배지 · 시각/길이 · 제목 · 회의 요약 미리보기
+ * @param onLongClick 길게 누르면 (회의 옵션 메뉴)
+ * @param active 지금 녹음·처리 중인 회의면 그 상태 (다른 회의와 헷갈려 지우지 않도록 눈에 띄게 표시)
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun MeetingCard(m: Meeting, preview: String, onClick: () -> Unit) {
+fun MeetingCard(m: Meeting, preview: String, onClick: () -> Unit, active: ActiveState? = null, onLongClick: (() -> Unit)? = null) {
+    val c = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
     Card(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 132.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 132.dp).clip(CardDefaults.shape).combinedClickable(
+            onClick = onClick,
+            onLongClick = onLongClick?.let { f -> { haptic.performHapticFeedback(HapticFeedbackType.LongPress); f() } },
+            onLongClickLabel = "회의 옵션",
+        ),
+        colors = CardDefaults.cardColors(containerColor = if (active != null) c.primaryContainer else c.surfaceContainerLow),
+        border = BorderStroke(if (active != null) 2.dp else 1.dp, if (active != null) c.primary else c.outlineVariant),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                StatusBadge(m)
+                if (active != null) ActiveBadge(active) else StatusBadge(m)
                 Spacer(Modifier.weight(1f))
                 Text(
                     "${SimpleDateFormat("HH:mm", Locale.KOREAN).format(Date(m.createdAt))} · ${formatTime(m.durationMs)}",
@@ -59,6 +79,8 @@ fun MeetingCard(m: Meeting, preview: String, onClick: () -> Unit) {
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(
                 when {
+                    active == ActiveState.RECORDING -> "지금 녹음 중인 회의입니다. 눌러서 녹음 화면으로 이동"
+                    active == ActiveState.PROCESSING -> "지금 처리 중인 회의입니다. 눌러서 진행 화면으로 이동"
                     preview.isNotBlank() -> preview
                     m.recovered -> "녹음 중 앱이 종료되어 복구된 회의입니다. '다시 인식'을 권장합니다."
                     m.hasMinutes -> "회의록이 있습니다."
@@ -69,6 +91,15 @@ fun MeetingCard(m: Meeting, preview: String, onClick: () -> Unit) {
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
         }
+    }
+}
+
+@Composable
+private fun ActiveBadge(a: ActiveState) {
+    val c = MaterialTheme.colorScheme
+    when (a) {
+        ActiveState.RECORDING -> Badge(Icons.Default.FiberManualRecord, a.label, c.error, c.onError)
+        ActiveState.PROCESSING -> Badge(Icons.Default.HourglassTop, a.label, c.primary, c.onPrimary)
     }
 }
 

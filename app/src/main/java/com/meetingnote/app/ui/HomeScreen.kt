@@ -20,6 +20,14 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
@@ -102,6 +110,11 @@ fun HomeScreen(onRecord: () -> Unit, onOpen: (String) -> Unit, onOpenLive: () ->
     var pendingCrash by remember { mutableStateOf(ErrorReporter.pendingCrash()) }
     var report by remember { mutableStateOf<ReportRequest?>(null) }
     var tick by remember { mutableIntStateOf(0) }
+    // 카드 길게 누르기 메뉴와 거기서 여는 창
+    var menuFor by remember { mutableStateOf<String?>(null) }
+    var editInfoFor by remember { mutableStateOf<String?>(null) }
+    var remakeFor by remember { mutableStateOf<String?>(null) }
+    var deleteFor by remember { mutableStateOf<Meeting?>(null) }
 
     LaunchedEffect(state.phase, tick) { meetings = MeetingEngine.repo.list() }
     // 검색과 회의 요약 미리보기
@@ -269,16 +282,77 @@ fun HomeScreen(onRecord: () -> Unit, onOpen: (String) -> Unit, onOpenLive: () ->
                         color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                 }
                 items(list, key = { it.id }) { m ->
-                    // 진행 중인 회의는 상세 화면 대신 진행 화면으로
-                    MeetingCard(m, previews[m.id] ?: "", onClick = {
-                        if (state.busy && state.meetingId == m.id) onOpenLive() else onOpen(m.id)
-                    })
+                    // 진행 중인 회의는 눈에 띄게 표시하고, 누르면 상세 화면 대신 진행 화면으로
+                    val active = if (!state.busy || state.meetingId != m.id) null
+                        else if (state.phase == Phase.RECORDING || state.phase == Phase.LOADING) ActiveState.RECORDING
+                        else ActiveState.PROCESSING
+                    Box {
+                        MeetingCard(m, previews[m.id] ?: "", active = active,
+                            onClick = { if (active != null) onOpenLive() else onOpen(m.id) },
+                            onLongClick = { menuFor = m.id })
+                        MeetingMenu(
+                            expanded = menuFor == m.id, m = m, active = active != null, busy = state.busy,
+                            onDismiss = { menuFor = null },
+                            onOpen = { if (active != null) onOpenLive() else onOpen(m.id) },
+                            onEditInfo = { editInfoFor = m.id },
+                            onShare = { shareMeeting(ctx, m) },
+                            onRemake = { MeetingEngine.summarize(m.id); onOpenLive() },
+                            onDelete = { deleteFor = m },
+                        )
+                    }
                 }
             }
         }
     }
 
     report?.let { r -> ErrorReportDialog(r.crash, r.engineError, onDismiss = { report = null }) }
+
+    // 카드 길게 누르기 메뉴에서 연 창들
+    editInfoFor?.let { id ->
+        MeetingInfoDialog(id, onDismiss = { editInfoFor = null }, onSaved = { attendeesChanged ->
+            tick++
+            val m = MeetingEngine.repo.get(id)
+            if (attendeesChanged && m?.hasMinutes == true && !(state.busy && state.meetingId == id)) remakeFor = id
+        })
+    }
+    remakeFor?.let { id -> RemakeMinutesDialog(id, onDismiss = { remakeFor = null }, onStarted = onOpenLive) }
+    deleteFor?.let { m ->
+        val inProgress = state.busy && state.meetingId == m.id
+        DeleteMeetingDialog(
+            enabled = !inProgress,
+            onDismiss = { deleteFor = null },
+            onConfirm = { MeetingEngine.repo.delete(m.id); deleteFor = null; tick++ },
+        )
+    }
+}
+
+/**
+ * 회의 카드 길게 누르기 메뉴: 열기 · 회의 정보 수정 · 공유 · 회의록 (다시) 만들기 · 삭제.
+ * 녹음·처리 중인 회의는 삭제·다시 만들기를 막는다.
+ */
+@Composable
+private fun MeetingMenu(
+    expanded: Boolean, m: Meeting, active: Boolean, busy: Boolean,
+    onDismiss: () -> Unit, onOpen: () -> Unit, onEditInfo: () -> Unit, onShare: () -> Unit,
+    onRemake: () -> Unit, onDelete: () -> Unit,
+) {
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        fun pick(f: () -> Unit) = { onDismiss(); f() }
+        DropdownMenuItem(text = { Text(if (active) "진행 화면 열기" else "열기") },
+            leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, null) }, onClick = pick(onOpen))
+        DropdownMenuItem(text = { Text("회의 정보 수정") },
+            leadingIcon = { Icon(Icons.Default.Edit, null) }, onClick = pick(onEditInfo))
+        DropdownMenuItem(text = { Text("공유") }, enabled = !active,
+            leadingIcon = { Icon(Icons.Default.Share, null) }, onClick = pick(onShare))
+        // 녹취록이 있을 때만 (녹음만 하고 인식 전인 회의는 상세 화면의 '다시 인식'으로)
+        val hasTranscript = remember(m.id, expanded) { expanded && MeetingEngine.repo.loadTranscript(m.id).isNotEmpty() }
+        DropdownMenuItem(text = { Text(if (m.hasMinutes) "회의록 다시 만들기" else "회의록 만들기") },
+            enabled = !busy && hasTranscript,
+            leadingIcon = { Icon(Icons.Default.AutoAwesome, null) }, onClick = pick(onRemake))
+        HorizontalDivider()
+        DropdownMenuItem(text = { Text(if (active) "삭제 (진행 중에는 불가)" else "삭제") }, enabled = !active,
+            leadingIcon = { Icon(Icons.Default.Delete, null) }, onClick = pick(onDelete))
+    }
 }
 
 @Composable

@@ -1,8 +1,8 @@
 package com.meetingnote.app.ui
 
-import android.content.Intent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Column
@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import com.meetingnote.app.ModelCatalog
 import androidx.compose.material.icons.filled.Share
@@ -29,6 +30,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -104,24 +107,21 @@ fun DetailScreen(id: String, onBack: () -> Unit, onOpenLive: () -> Unit) {
             colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "뒤로") } },
             actions = {
-                IconButton(onClick = {
-                    val text = buildString {
-                        // 머리말(일시·장소·참석자)은 회의 정보로 앱이 채움
-                        appendLine(repo.minutesDocument(meeting, minutes, en = MeetingEngine.settings.minutesLang == "en"))
-                        appendLine(); appendLine("---"); appendLine("## 녹취록")
-                        transcript.forEach {
-                            appendLine("[${formatTime(it.startMs)}] ${it.text}")
-                            it.translation?.let { tr -> appendLine("    → $tr") }
-                        }
-                    }
-                    ctx.startActivity(Intent.createChooser(
-                        Intent(Intent.ACTION_SEND).setType("text/plain")
-                            .putExtra(Intent.EXTRA_SUBJECT, meeting.title).putExtra(Intent.EXTRA_TEXT, text),
-                        "회의록 공유"
-                    ))
-                }) { Icon(Icons.Default.Share, "공유") }
+                IconButton(onClick = { shareMeeting(ctx, meeting) }) { Icon(Icons.Default.Share, "공유") }
                 IconButton(onClick = { renaming = true }) { Icon(Icons.Default.Edit, "회의 정보 수정") }
-                IconButton(enabled = !inProgress, onClick = { confirmDelete = true }) { Icon(Icons.Default.Delete, "삭제") }
+                // 삭제는 잘못 누르지 않도록 더보기 메뉴 안에 둔다
+                Box {
+                    var menu by remember { mutableStateOf(false) }
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "더보기") }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(
+                            text = { Text(if (inProgress) "삭제 (진행 중에는 불가)" else "회의 삭제") },
+                            leadingIcon = { Icon(Icons.Default.Delete, null) },
+                            enabled = !inProgress,
+                            onClick = { menu = false; confirmDelete = true },
+                        )
+                    }
+                }
             },
         )
     }) { pad ->
@@ -233,24 +233,12 @@ fun DetailScreen(id: String, onBack: () -> Unit, onOpenLive: () -> Unit) {
         if (attendeesChanged && minutes != null && transcript.isNotEmpty()) askRemake = true
     })
 
-    if (askRemake) AlertDialog(
-        onDismissRequest = { askRemake = false },
-        title = { Text("회의록 다시 만들기") },
-        text = { Text("참석자가 바뀌었습니다. 머리말에는 바로 반영되지만, 본문의 담당자·발언자 이름은 회의록을 다시 만들어야 반영됩니다. 직접 고친 내용은 새 회의록으로 바뀝니다.") },
-        confirmButton = {
-            TextButton(enabled = !engine.busy, onClick = { askRemake = false; MeetingEngine.summarize(id); onOpenLive() }) { Text("다시 만들기") }
-        },
-        dismissButton = { TextButton(onClick = { askRemake = false }) { Text("나중에") } },
-    )
+    if (askRemake) RemakeMinutesDialog(id, onDismiss = { askRemake = false }, onStarted = onOpenLive)
 
-    if (confirmDelete) AlertDialog(
-        onDismissRequest = { confirmDelete = false },
-        title = { Text("회의 삭제") },
-        text = { Text("녹음, 녹취록, 회의록이 모두 삭제됩니다.") },
-        confirmButton = {
-            TextButton(enabled = !inProgress, onClick = { repo.delete(id); confirmDelete = false; onBack() }) { Text("삭제") }
-        },
-        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("취소") } },
+    if (confirmDelete) DeleteMeetingDialog(
+        enabled = !inProgress,
+        onDismiss = { confirmDelete = false },
+        onConfirm = { repo.delete(id); confirmDelete = false; onBack() },
     )
 }
 
