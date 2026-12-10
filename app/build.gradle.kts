@@ -14,8 +14,8 @@ android {
         applicationId = "com.meetingnote.app"
         minSdk = 28
         targetSdk = 36
-        versionCode = 24
-        versionName = "0.1.23"
+        versionCode = 25
+        versionName = "0.1.24"
         ndk { abiFilters += "arm64-v8a" }
     }
 
