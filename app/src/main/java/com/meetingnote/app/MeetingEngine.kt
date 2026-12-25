@@ -973,6 +973,10 @@ class Settings(context: Context) {
     var minutesStyle: MinutesStyle
         get() = MinutesStyle.from(prefs.getString("minutes_style", null))
         set(v) = prefs.edit().putString("minutes_style", v.key).apply()
+    /** 상세 화면에서 회의록을 마인드맵으로 보기 (마지막 선택을 기억) */
+    var mindMapView: Boolean
+        get() = prefs.getBoolean("mind_map_view", false)
+        set(v) = prefs.edit().putBoolean("mind_map_view", v).apply()
     /** 회의 후 정밀 인식 (large-v3-turbo 모델이 있을 때) */
     var refine: Boolean
         get() = prefs.getBoolean("refine", true)
