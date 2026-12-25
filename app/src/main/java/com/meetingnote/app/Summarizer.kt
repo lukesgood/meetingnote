@@ -166,6 +166,51 @@ class Summarizer(
         return out to stats
     }
 
+    /**
+     * 내용 중심 마인드맵: 녹취록을 다시 읽어 주제마다 문제·이유·의견·결론·미결의 흐름으로 정리한 글 ([MindMap.parse] 형식).
+     * 긴 회의는 구간별로 만든 뒤, 같은 일을 다루는 주제끼리 묶을 번호만 모델에게 묻고 내용은 그대로 합친다.
+     * @throws MindMapEmpty 회의다운 내용이 없을 때
+     */
+    fun mindMap(transcript: List<TranscriptLine>, onText: (String) -> Unit): Pair<String, List<GenerationStats>> {
+        val stats = mutableListOf<GenerationStats>()
+        val full = transcript.joinToString("\n") { it.text }
+        if (full.length < MAP_MIN_CHARS) throw MindMapEmpty()
+        val notes = termsNote + attendeesNote
+        fun budget(part: Boolean, out: Int) = nCtx - out - 64 - llm.countTokens(MindMapPrompt.map("", part, notes, en))
+        /** 생성 한도까지 쓴 경우 끊긴 마지막 줄은 버림 */
+        fun write(prompt: String, max: Int, step: SummaryTracker.Step, show: (String) -> Unit): String {
+            val out = run(prompt, max, stats, show, step, prefix = MindMapPrompt.PREFIX, temperature = 0f)
+            return if (stats.last().genTokens >= max - 1) MindMap.dropCutLine(out) else out
+        }
+
+        if (llm.countTokens(full) <= minOf(budget(false, MAP_OUT), MAP_IN)) {
+            val prompt = MindMapPrompt.map(full, false, notes, en)
+            val step = SummaryTracker.Step(SummaryTracker.Kind.FINAL, "마인드맵", llm.countTokens(prompt), 700, transcript.indices)
+            tracker.plan(listOf(step))
+            val topics = MindMap.grounded(MindMap.topics(write(prompt, MAP_OUT, step, onText)), full).ifEmpty { throw MindMapEmpty() }
+            return MindMap.assemble(topics, topics.indices.map { MindMap.Group(null, listOf(it)) }) to stats
+        }
+
+        val ranges = splitRanges(transcript.map { it.text }, minOf(budget(true, MAP_PART_OUT), MAP_IN))
+        // 구간 경계에서 논의가 끊겨 결론을 놓치지 않게 앞 구간의 끝 몇 문장을 겹쳐 읽음
+        val texts = ranges.map { r -> ((r.first - MAP_OVERLAP).coerceAtLeast(0)..r.last).joinToString("\n") { transcript[it].text } }
+        val prompts = texts.map { MindMapPrompt.map(it, true, notes, en) }
+        val steps = prompts.mapIndexed { i, p ->
+            SummaryTracker.Step(SummaryTracker.Kind.READ, "구간 ${i + 1}", llm.countTokens(p), 600, ranges[i])
+        }
+        val group = SummaryTracker.Step(SummaryTracker.Kind.FINAL, "주제 묶기", 200 + 40 * 3 * ranges.size, 30)
+        tracker.plan(steps + group)
+        val topics = mutableListOf<MindMap.Topic>()
+        prompts.forEachIndexed { i, p ->
+            onText("")
+            topics += MindMap.grounded(MindMap.topics(write(p, MAP_PART_OUT, steps[i], onText)), texts[i])
+        }
+        if (topics.isEmpty()) throw MindMapEmpty()
+        onText("")
+        val answer = if (topics.size < 3) "" else run(MindMapPrompt.group(topics, en), 40 + 20 * topics.size, stats, {}, group, temperature = 0f)
+        return MindMap.assemble(topics, MindMap.parseGroups(answer, topics.size)) to stats
+    }
+
     @Volatile private var cancelled = false
 
     /** 중단 요청: 진행 중인 단계를 멈추고 남은 단계(구간 요약·종합)도 시작하지 않는다 */
@@ -190,15 +235,18 @@ class Summarizer(
     private fun run(
         user: String, maxTokens: Int, stats: MutableList<GenerationStats>, onText: (String) -> Unit,
         step: SummaryTracker.Step? = null,
+        /** 답의 첫머리로 정해 줄 글 (결과에 포함) */
+        prefix: String = "",
+        temperature: Float = 0.2f,
     ): String {
         // 네이티브의 중단 플래그는 다음 호출에서 초기화되므로(중단해도 다음 구간이 이어서 실행됨) 여기서 직접 확인
         if (cancelled) throw SummaryCancelled()
-        val prompt = llm.formatChat(null, user, spec.assistantPrefix)
+        val prompt = llm.formatChat(null, user, spec.assistantPrefix + prefix)
         step?.let { tracker.begin(it, llm.countTokens(prompt)) }
-        val sb = StringBuilder()
+        val sb = StringBuilder(prefix)
         val st = try {
             llm.generate(
-                prompt, maxTokens = maxTokens, temperature = 0.2f, repeatPenalty = 1.05f,
+                prompt, maxTokens = maxTokens, temperature = temperature, repeatPenalty = 1.05f,
                 onPrompt = if (step != null) { d, t -> tracker.onPrompt(d, t) } else null,
             ) {
                 if (step != null) tracker.onToken()
@@ -257,6 +305,15 @@ class Summarizer(
     }
 
     companion object {
+        /** 마인드맵 생성 한도: 회의 전체 / 긴 회의의 한 구간 */
+        private const val MAP_OUT = 1200
+        private const val MAP_PART_OUT = 800
+        /** 한 번에 읽는 녹취록 토큰. 더 길면 출력 한도 안에 뒤쪽 주제가 들어가지 못해 구간을 나눔 */
+        private const val MAP_IN = 2000
+        /** 구간끼리 겹쳐 읽는 문장 수 */
+        private const val MAP_OVERLAP = 8
+        /** 이보다 짧은 녹취록은 만들지 않음 (마이크 테스트 등) */
+        private const val MAP_MIN_CHARS = 150
         private val thinkRe = Regex("(?s)<think>.*?(</think>|$)")
         fun stripThink(s: String) = s.replace(thinkRe, "").trimStart()
     }

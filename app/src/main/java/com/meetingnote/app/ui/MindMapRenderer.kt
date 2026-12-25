@@ -2,13 +2,18 @@ package com.meetingnote.app.ui
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.text.Layout
+import android.text.SpannableString
+import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.style.StyleSpan
+import com.meetingnote.app.MindMap
 import com.meetingnote.app.MindMapBox
 import com.meetingnote.app.MindMapLayout
 import com.meetingnote.app.MindMapNode
@@ -59,7 +64,13 @@ class MindMapRenderer(private val px: Float, private val fontScale: Float, priva
         val layout = MindMapLayout.of(root, collapsed, balanced, hGap = 36 * px, vGap = 10 * px) { n, depth ->
             val p = paint(depth, when (depth) { 0 -> colors.onRoot; 1 -> colors.onBranch; else -> colors.onCard })
             val maxW = (if (depth == 0) 180 else if (depth == 1) 160 else 240) * px * fontScale
-            val text = wrapWords(n.text, p, maxW)
+            // "문제: 내용"의 구분은 굵게
+            val label = if (depth >= 2) MindMap.labelLength(n.text) else 0
+            val bold = StyleSpan(Typeface.BOLD)
+            val labelExtra = if (label == 0) 0f else n.text.substring(0, label + 1).let { l ->
+                TextPaint(p).apply { typeface = Typeface.DEFAULT_BOLD }.measureText(l) - p.measureText(l) }
+            val text = SpannableString(wrapWords(n.text, p, maxW, labelExtra))
+            if (label > 0) text.setSpan(bold, 0, label + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             val w = ceil(min(maxW, Layout.getDesiredWidth(text, p))).toInt() + 1
             val t = StaticLayout.Builder.obtain(text, 0, text.length, p, w)
                 .setLineSpacing(0f, 1.1f).setIncludePad(false)
@@ -74,12 +85,13 @@ class MindMapRenderer(private val px: Float, private val fontScale: Float, priva
      * 띄어쓰기에서만 줄을 바꾼다 (안드로이드 기본 동작은 한글을 글자 단위로 끊어 "주간회/의"처럼 나뉨).
      * 한 단어가 [maxW]보다 길면 그 단어만 StaticLayout이 글자 단위로 끊는다.
      */
-    private fun wrapWords(text: String, p: TextPaint, maxW: Float): String {
+    private fun wrapWords(text: String, p: TextPaint, maxW: Float, firstLineExtra: Float): String {
         val out = StringBuilder()
         var line = ""
         for (word in text.split(' ').filter { it.isNotEmpty() }) {
             val next = if (line.isEmpty()) word else "$line $word"
-            if (line.isNotEmpty() && p.measureText(next) > maxW) { out.append(line).append('\n'); line = word } else line = next
+            val extra = if (out.isEmpty()) firstLineExtra else 0f
+            if (line.isNotEmpty() && p.measureText(next) + extra > maxW) { out.append(line).append('\n'); line = word } else line = next
         }
         return out.append(line).toString()
     }
@@ -105,8 +117,15 @@ class MindMapRenderer(private val px: Float, private val fontScale: Float, priva
             fill.color = when (b.depth) { 0 -> colors.root; 1 -> branch(b); else -> colors.card }
             canvas.drawRoundRect(r, radius, radius, fill)
             if (b.depth >= 2) {
+                // 결론은 옅은 색으로 채우고, 미결은 점선 테두리로 구별
+                if (MindMap.isConclusion(b.node.text)) {
+                    fill.color = branch(b) and 0x00FFFFFF or 0x2E000000
+                    canvas.drawRoundRect(r, radius, radius, fill)
+                }
                 line.color = branch(b); line.strokeWidth = 1.2f * px
+                if (MindMap.isOpen(b.node.text)) { line.strokeWidth = 1.8f * px; line.pathEffect = DashPathEffect(floatArrayOf(5 * px, 4 * px), 0f) }
                 canvas.drawRoundRect(r, radius, radius, line)
+                line.pathEffect = null
             }
             scene.texts.getValue(b.node.id).let { t ->
                 canvas.save(); canvas.translate(b.x + padH, b.y + padV); t.draw(canvas); canvas.restore()

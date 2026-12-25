@@ -98,6 +98,8 @@ fun DetailScreen(id: String, onBack: () -> Unit, onOpenLive: () -> Unit) {
     var renaming by remember { mutableStateOf(false) }
     var askRemake by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
+    val mapText = remember(id, engine.phase, version) { repo.loadMindMap(id) }
+    val mapOutdated = remember(id, engine.phase, version) { repo.mindMapOutdated(id) }
     var mindMap by remember { mutableStateOf(MeetingEngine.settings.mindMapView) }
     var editText by remember(minutes) { mutableStateOf(minutes ?: "") }
 
@@ -168,7 +170,8 @@ fun DetailScreen(id: String, onBack: () -> Unit, onOpenLive: () -> Unit) {
                     onClick = { MeetingEngine.transcribeFile(id); onOpenLive() },
                 ) { Icon(Icons.Default.Refresh, null); Text(" 다시 인식") }
             }
-            // 회의록 보기 방식: 문서 / 마인드맵 (편집 중에는 문서)
+            // 회의록 보기 방식: 문서 / AI 마인드맵 (편집 중에는 문서)
+            val canMap = transcript.isNotEmpty() || mapText != null
             val viewChips: @Composable () -> Unit = {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(!mindMap, { mindMap = false; MeetingEngine.settings.mindMapView = false }, { Text("문서") })
@@ -176,11 +179,12 @@ fun DetailScreen(id: String, onBack: () -> Unit, onOpenLive: () -> Unit) {
                 }
             }
             val minutesPane: @Composable () -> Unit = {
-                if (minutes != null && mindMap && !editing) Column(Modifier.fillMaxSize()) {
+                if (canMap && mindMap && !editing) Column(Modifier.fillMaxSize()) {
                     Box(Modifier.padding(start = 16.dp, top = 8.dp)) { viewChips() }
-                    MindMapPane(meeting, minutes, Modifier.weight(1f))
+                    MindMapPane(meeting, mapText, mapOutdated, canMake = !engine.busy && transcript.isNotEmpty(),
+                        onMake = { MeetingEngine.makeMindMap(id); onOpenLive() }, modifier = Modifier.weight(1f))
                 } else Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState())) {
-                        if (minutes != null && !editing) viewChips()
+                        if (canMap && !editing) viewChips()
                         if (minutes != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                             if (editing) {
                                 TextButton(onClick = { editing = false; editText = minutes }) { Text("취소") }

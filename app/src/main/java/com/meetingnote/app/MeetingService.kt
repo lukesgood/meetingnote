@@ -85,8 +85,8 @@ class MeetingService : Service() {
                         Phase.FINISHING_STT -> "남은 음성 인식 중…"
                         Phase.TRANSCRIBING_FILE -> "음성 파일 인식 중… ${formatTime(sec * 1000)}"
                         Phase.SUMMARIZING -> MeetingEngine.state.value.summary?.let { su ->
-                            su.fraction?.let { f -> "회의록 작성 중 ${(f * 100).toInt()}% · ${su.detail} · ${com.meetingnote.app.ui.etaText(su.etaSec)}" }
-                        } ?: "회의록 작성 중 · $stage"
+                            su.fraction?.let { f -> "${MeetingEngine.state.value.summaryJob} ${(f * 100).toInt()}% · ${su.detail} · ${com.meetingnote.app.ui.etaText(su.etaSec)}" }
+                        } ?: "${MeetingEngine.state.value.summaryJob} · $stage"
                         Phase.REFINING -> MeetingEngine.state.value.message ?: "정밀 인식 중…"
                         else -> ""
                     }

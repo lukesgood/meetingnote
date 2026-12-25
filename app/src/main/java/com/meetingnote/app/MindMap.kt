@@ -15,85 +15,144 @@ data class MindMapNode(val id: String, val text: String, val children: List<Mind
     }
 }
 
+/** 녹취록에 회의다운 내용이 거의 없어 마인드맵을 만들 수 없음 (오류 보고 대상이 아님) */
+class MindMapEmpty : Exception("회의 내용이 적어 마인드맵을 만들지 못했습니다")
+
 /**
- * 회의록(마크다운)을 마인드맵 구조로 바꾼다.
+ * AI가 쓴 마인드맵 글(제목·들여쓴 글머리표)을 다루는 순수 로직 (단위 테스트 대상).
  *
- * 모델을 다시 돌리지 않고 회의록의 제목·글머리표 구조를 그대로 쓴다: 기다릴 필요가 없고, 회의록에 없는 내용이
- * 생기지 않으며, 회의록을 고치면 바로 반영된다. 안드로이드에 의존하지 않는 순수 로직 (단위 테스트 대상).
+ *     ## 주제            ← 긴 회의는 '## 큰 주제' 아래 '### 주제'
+ *     - 문제: 내용
+ *       - 이유·수치·조건
  */
 object MindMap {
-    private class Raw(val level: Int, val text: String, val heading: Boolean) { val children = mutableListOf<Raw>() }
+    /** 한 주제: 이름과 그 아래 글머리표 줄 */
+    data class Topic(val name: String, val lines: List<String>)
+    /** 큰 주제: 이름(하나뿐이면 null)과 주제 번호(0부터) */
+    data class Group(val name: String?, val topics: List<Int>)
 
-    private val headingRe = Regex("^(#{1,6})\\s+(.*)$")
+    private class Raw(val level: Int, val text: String) { val children = mutableListOf<Raw>() }
+
+    private val headingRe = Regex("^(#{2,6})\\s+(.*)$")
     private val bulletRe = Regex("^(\\s*)(?:[-*•]|\\d+[.)])\\s+(.*)$")
-    /** 제목 앞 번호: "1. ", "2-1. " */
     private val headingNumber = Regex("^\\d+(?:-\\d+)*[.)]\\s+")
-    private val rule = Regex("^\\s*(?:-{3,}|\\*{3,}|_{3,})\\s*$")
-    /** "[담당자] 할 일" 또는 "담당자: 할 일" */
-    private val ownerRe = Regex("^(?:\\[([^\\[\\]]{1,20})]\\s*[:：]?\\s*|([^\\[\\]:：()]{1,14})[:：]\\s+)(\\S.*)$")
-    private val emptyMarks = setOf("없음", "언급 없음", "해당 없음", "none", "not mentioned", "n/a")
+    private val groupRe = Regex("^[\\s\\-*]*(\\d+(?:\\s*[,，]\\s*\\d+)*)\\s*(?:[:：]\\s*(.*))?$")
+    private val labelRe = Regex("^([^:：()]{1,12})[:：]\\s+\\S")
+    private val emptyMarks = setOf("없음", "none", "n/a")
 
     /** 글머리표는 어떤 제목보다도 아래 단계 */
     private const val BULLET_LEVEL = 10
 
-    fun parse(title: String, minutes: String): MindMapNode {
-        val root = Raw(0, clean(title), true)
+    private fun clean(s: String) = s.replace("**", "").replace("`", "").trim()
+    private fun heading(line: String): Pair<Int, String>? =
+        headingRe.find(line.trim())?.let { it.groupValues[1].length to clean(it.groupValues[2]).replace(headingNumber, "") }
+
+    /** 첫 제목 앞의 글(모델이 덧붙인 인사말 등)은 버린다 */
+    fun parse(title: String, md: String): MindMapNode {
+        val root = Raw(0, clean(title))
         val stack = ArrayDeque(listOf(root))
-        for (line in minutes.lines()) {
-            if (line.isBlank() || rule.matches(line)) continue
-            val h = headingRe.find(line.trim())
+        for (line in md.lines()) {
+            val h = heading(line)
+            if (h == null && (stack.size == 1 || line.isBlank())) continue
             val b = if (h == null) bulletRe.find(line) else null
             val node = when {
-                h != null -> Raw(h.groupValues[1].length, clean(h.groupValues[2]).replace(headingNumber, ""), true)
-                b != null -> Raw(BULLET_LEVEL + b.groupValues[1].replace("\t", "    ").length, clean(b.groupValues[2]), false)
-                else -> Raw(BULLET_LEVEL, clean(line), false)
+                h != null -> Raw(h.first, h.second)
+                b != null -> Raw(BULLET_LEVEL + b.groupValues[1].replace("\t", "    ").length, bulletText(b.groupValues[2]))
+                else -> Raw(BULLET_LEVEL, bulletText(line))
             }
-            if (node.text.isEmpty() || (!node.heading && isEmptyMark(node.text))) continue
+            if (node.text.isEmpty() || node.text.substringAfter(": ").trim('(', ')', '.', ' ').lowercase() in emptyMarks) continue
             while (stack.last().level >= node.level) stack.removeLast()
             stack.last().children += node
             stack.addLast(node)
         }
-        prune(root)
-        dropAgenda(root)
-        root.children.filter { isActions(it.text) }.forEach(::groupByOwner)
+        root.children.removeAll { it.children.isEmpty() }
         return freeze(root, "0")
     }
 
-    private fun clean(s: String) = s.replace("**", "").replace("`", "").trim()
-    private fun isEmptyMark(s: String) = s.trim().trimEnd('.').lowercase() in emptyMarks
-    private fun isActions(s: String) = listOf("할 일", "조치", "Action").any { s.contains(it) }
-
-    /** 내용이 없는 항목(예: 결정 사항이 '없음')은 빼서 지도를 간결하게 */
-    private fun prune(n: Raw) {
-        n.children.forEach(::prune)
-        n.children.removeAll { it.heading && it.children.isEmpty() }
-    }
-
-    /** 공식 양식: '안건' 목록은 '안건별 논의'의 소제목과 겹치므로, 소제목이 안건을 모두 다룰 때만 뺀다 */
-    private fun dropAgenda(root: Raw) {
-        val agenda = root.children.firstOrNull()?.takeIf { it.text == "회의 안건" || it.text == "Agenda" } ?: return
-        val topics = root.children.getOrNull(1)?.children?.count { it.heading } ?: 0
-        if (topics >= agenda.children.size) root.children.remove(agenda)
-    }
-
-    /** 할 일을 담당자별로 묶음 (담당자 표기가 없는 줄은 그대로) */
-    private fun groupByOwner(section: Raw) {
-        val out = LinkedHashMap<String, Raw>()
-        section.children.forEachIndexed { i, item ->
-            val m = if (item.children.isEmpty()) ownerRe.find(item.text) else null
-            if (m == null) out["#$i"] = item
-            else {
-                val owner = m.groupValues[1].ifEmpty { m.groupValues[2] }.trim()
-                out.getOrPut("@$owner") { Raw(BULLET_LEVEL, owner, false) }
-                    .children += Raw(BULLET_LEVEL + 1, m.groupValues[3].trim(), false)
-            }
-        }
-        section.children.clear()
-        section.children += out.values
+    /** "할 일:"처럼 구분만 있는 줄은 쌍점을 떼고, 같은 뜻의 구분은 하나로 ("결정" → "결론") */
+    private fun bulletText(s: String): String {
+        val t = clean(s).trimEnd(':', '：').trim()
+        return if (t == "결정" || t.startsWith("결정:")) "결론" + t.removePrefix("결정") else t
     }
 
     private fun freeze(n: Raw, id: String): MindMapNode =
         MindMapNode(id, n.text, n.children.mapIndexed { i, c -> freeze(c, "$id.$i") })
+
+    /** "문제: 내용"에서 구분("문제")의 길이. 없으면 0 */
+    fun labelLength(text: String): Int = labelRe.find(text)?.groupValues?.get(1)?.length ?: 0
+
+    fun isConclusion(text: String) = labelOf(text) in setOf("결론", "conclusion")
+    fun isOpen(text: String) = labelOf(text) in setOf("미결", "open")
+    private fun labelOf(text: String) = text.take(labelLength(text)).trim().lowercase()
+
+    /** 구간별 결과에서 주제 목록을 뽑음 (내용이 없는 주제는 제외) */
+    fun topics(md: String): List<Topic> {
+        val out = mutableListOf<Topic>()
+        var name: String? = null
+        val lines = mutableListOf<String>()
+        fun flush() { name?.let { n -> if (lines.isNotEmpty()) out += Topic(n, lines.toList()) }; lines.clear() }
+        for (l in md.lines()) {
+            val h = heading(l)
+            if (h != null) { flush(); name = h.second } else if (l.isNotBlank()) lines += l.trimEnd()
+        }
+        flush()
+        return out
+    }
+
+    /**
+     * 주제 묶기 답("1, 4: 큰 주제")을 읽는다. 소형 모델은 번호를 빠뜨리거나 두 번 쓰기도 하므로
+     * 처음 나온 것만 쓰고, 빠진 번호는 독립 주제로 살려 내용이 사라지지 않게 한다.
+     */
+    fun parseGroups(answer: String, count: Int): List<Group> {
+        val seen = HashSet<Int>()
+        val out = mutableListOf<Group>()
+        for (line in answer.lines()) {
+            val m = groupRe.find(line.trim()) ?: continue
+            val ids = m.groupValues[1].split(',', '，').mapNotNull { it.trim().toIntOrNull()?.minus(1) }
+                .filter { it in 0 until count && seen.add(it) }.sorted()
+            val name = clean(m.groupValues[2])
+            if (ids.size > 1 && name.isNotEmpty()) out += Group(name, ids) else ids.forEach { out += Group(null, listOf(it)) }
+        }
+        (0 until count).filter { it !in seen }.forEach { out += Group(null, listOf(it)) }
+        val sorted = out.sortedBy { it.topics.first() }
+        // 전부 한 묶음이면 묶은 의미가 없음
+        return if (sorted.size == 1 && count > 1) (0 until count).map { Group(null, listOf(it)) } else sorted
+    }
+
+    /** 묶음 + 주제 → 최종 글. 내용은 모델이 다시 쓰지 않고 그대로 옮긴다 (숫자·조건이 바뀌지 않도록) */
+    fun assemble(topics: List<Topic>, groups: List<Group>): String = groups.joinToString("\n\n") { g ->
+        if (g.name == null) topics[g.topics[0]].let { "## ${it.name}\n" + it.lines.joinToString("\n") }
+        else "## ${g.name}\n" + g.topics.joinToString("\n") { i -> "### ${topics[i].name}\n" + topics[i].lines.joinToString("\n") }
+    }
+
+    private val tokenRe = Regex("[가-힣]{2,}|[A-Za-z]{3,}|\\d+")
+    private val yearRe = Regex("((?:19|20)\\d{2})년\\s*")
+    /** 한글은 두 글자씩(조사·어미가 달라도 맞도록), 영어·숫자는 단어 그대로 */
+    private fun pieces(s: String): List<String> = tokenRe.findAll(s.lowercase()).flatMap { m ->
+        val w = m.value
+        if (w[0] in '가'..'힣') (0..w.length - 2).map { w.substring(it, it + 2) } else listOf(w)
+    }.toList()
+
+    /**
+     * 녹취록에 근거가 있는 주제만 남긴다: 주제에 쓰인 표현이 녹취록에 절반 이상 나와야 함.
+     * (2026-12-26 PC: 정상 결과 0.75~0.88, 마이크 테스트에서 지어낸 결과 0.04)
+     * 녹취록과 다른 언어로 쓴 주제는 표현을 비교할 수 없어 숫자와 같은 언어의 단어만 보고, 비교할 것이 적으면 남긴다.
+     */
+    fun grounded(topics: List<Topic>, transcript: String): List<Topic> {
+        val source = pieces(transcript).toHashSet()
+        val hangul = transcript.count { it in '가'..'힣' }
+        val latin = transcript.count { it in 'a'..'z' || it in 'A'..'Z' }
+        // 녹취록에 없는 연도를 덧붙이는 일이 있어 떼어 냄 ("2024년 교육 예산" → "교육 예산")
+        fun fixYear(s: String) = yearRe.replace(s) { if (it.groupValues[1] in source) it.value else "" }
+        return topics.map { t -> Topic(fixYear(t.name), t.lines.map(::fixYear)) }.filter { t ->
+            val used = pieces(t.lines.joinToString("\n") { l -> bulletRe.find(l)?.groupValues?.get(2).orEmpty().let { it.drop(labelLength(it)) } })
+                .filter { w -> when { w[0] in '가'..'힣' -> hangul > latin / 4; w[0].isDigit() -> true; else -> latin > hangul } }
+            used.size < 5 || used.count { it in source } * 2 >= used.size
+        }
+    }
+
+    /** 생성 한도에 걸려 끊긴 마지막 줄을 버림 */
+    fun dropCutLine(md: String): String = md.trimEnd().substringBeforeLast('\n', "")
 }
 
 /** 배치된 노드. 좌표는 가운데 제목의 중심이 (0, 0) */

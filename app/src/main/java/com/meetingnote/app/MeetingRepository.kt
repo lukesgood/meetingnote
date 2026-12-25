@@ -203,6 +203,13 @@ class MeetingRepository(context: Context) {
             minutes,
         )
 
+    /** AI가 만든 마인드맵 글 */
+    private fun mindMapFile(id: String) = File(dir(id), "mindmap.md")
+    fun loadMindMap(id: String): String? = mindMapFile(id).takeIf { it.exists() }?.readText()
+    fun saveMindMap(id: String, text: String) = mindMapFile(id).writeText(text)
+    /** 마인드맵을 만든 뒤 녹취록이 바뀌었는지 (다시 인식, 용어 교정 등) */
+    fun mindMapOutdated(id: String) = mindMapFile(id).let { it.exists() && transcriptFile(id).lastModified() > it.lastModified() }
+
     fun loadMinutes(id: String): String? = minutesFile(id).takeIf { it.exists() }?.readText()
     fun saveMinutes(id: String, text: String) = minutesFile(id).writeText(text)
 }

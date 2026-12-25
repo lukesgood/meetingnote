@@ -6,6 +6,15 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.widget.Toast
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -63,16 +72,49 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-/** 회의록 마인드맵: 끌어서 이동, 두 손가락으로 확대, 노드를 눌러 접기·펼치기 */
+/**
+ * AI가 녹취록을 다시 읽어 만든 내용 중심 마인드맵: 끌어서 이동, 두 손가락으로 확대, 노드를 눌러 접기·펼치기.
+ * 아직 없으면 만들기 안내를 보여 준다.
+ * @param content 저장된 마인드맵 글 (없으면 null)
+ * @param outdated 만든 뒤 녹취록이 바뀌었는지
+ * @param canMake 지금 만들 수 있는지 (녹취록이 있고 다른 작업 중이 아님)
+ */
 @Composable
-fun MindMapPane(meeting: Meeting, minutes: String, modifier: Modifier = Modifier) {
-    val root = remember(meeting.title, minutes) { MindMap.parse(meeting.title, minutes) }
-    if (root.children.isEmpty()) {
-        Text("마인드맵으로 보여 줄 내용이 없습니다.", modifier.padding(16.dp), style = MaterialTheme.typography.bodyLarge)
+fun MindMapPane(
+    meeting: Meeting, content: String?, outdated: Boolean, canMake: Boolean, onMake: () -> Unit, modifier: Modifier = Modifier,
+) {
+    val root = remember(meeting.title, content) { content?.let { MindMap.parse(meeting.title, it) } }
+    if (root == null || root.children.isEmpty()) {
+        Column(
+            modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("내용 중심 마인드맵", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "AI가 녹취록을 다시 읽고, 주제마다 무엇이 문제였고 왜 그런 결론이 났는지 흐름으로 정리합니다. " +
+                    "회의록을 만들 때보다 오래 걸릴 수 있습니다.",
+                style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Button(enabled = canMake, onClick = onMake) { Icon(Icons.Default.AutoAwesome, null); Text(" 마인드맵 만들기") }
+        }
         return
     }
+    var confirm by remember { mutableStateOf(false) }
+    val remake: @Composable () -> Unit = {
+        IconButton(enabled = canMake, onClick = { confirm = true }) { Icon(Icons.Default.Refresh, "마인드맵 다시 만들기") }
+    }
+    if (confirm) AlertDialog(
+        onDismissRequest = { confirm = false },
+        title = { Text("마인드맵 다시 만들기") },
+        text = { Text("AI가 녹취록을 다시 읽어 새로 만듭니다. 지금 마인드맵은 새 것으로 바뀝니다.") },
+        confirmButton = { TextButton(onClick = { confirm = false; onMake() }) { Text("다시 만들기") } },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("취소") } },
+    )
     var full by remember { mutableStateOf(false) }
-    MindMapView(meeting, root, modifier) {
+    MindMapView(meeting, root, if (outdated) "녹취록이 바뀜 · 다시 만드세요" else null, modifier) {
+        remake()
         IconButton(onClick = { full = true }) { Icon(Icons.Default.Fullscreen, "전체 화면") }
     }
     if (full) Dialog(onDismissRequest = { full = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -82,7 +124,7 @@ fun MindMapPane(meeting: Meeting, minutes: String, modifier: Modifier = Modifier
                     meeting.title, Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
                     style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
-                MindMapView(meeting, root, Modifier.weight(1f)) {
+                MindMapView(meeting, root, null, Modifier.weight(1f)) {
                     IconButton(onClick = { full = false }) { Icon(Icons.Default.Close, "닫기") }
                 }
             }
@@ -91,7 +133,7 @@ fun MindMapPane(meeting: Meeting, minutes: String, modifier: Modifier = Modifier
 }
 
 @Composable
-private fun MindMapView(meeting: Meeting, root: MindMapNode, modifier: Modifier, trailing: @Composable () -> Unit) {
+private fun MindMapView(meeting: Meeting, root: MindMapNode, notice: String?, modifier: Modifier, trailing: @Composable () -> Unit) {
     BoxWithConstraints(modifier.fillMaxSize()) {
         val ctx = LocalContext.current
         val density = LocalDensity.current
@@ -114,8 +156,8 @@ private fun MindMapView(meeting: Meeting, root: MindMapNode, modifier: Modifier,
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "눌러서 접기·펼치기", Modifier.weight(1f).padding(start = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    notice ?: "눌러서 접기·펼치기", Modifier.weight(1f).padding(start = 12.dp), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall, color = if (notice != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 val expandAll = collapsed.isNotEmpty()
                 IconButton(onClick = { collapsed = if (expandAll) emptySet() else root.branchIds(1); view = null }) {

@@ -84,7 +84,7 @@ fun LiveScreen(onDone: (String?) -> Unit, onBack: () -> Unit) {
                         Phase.RECORDING -> if (paused) "일시정지" else "녹음 중"
                         Phase.FINISHING_STT, Phase.TRANSCRIBING_FILE -> "음성 인식 중"
                         Phase.REFINING -> "정밀 인식 중"
-                        Phase.SUMMARIZING -> "회의록 작성 중"
+                        Phase.SUMMARIZING -> s.summaryJob
                         Phase.ERROR -> "오류"
                         Phase.IDLE -> "완료"
                     }
@@ -111,7 +111,7 @@ fun LiveScreen(onDone: (String?) -> Unit, onBack: () -> Unit) {
             val statusCard: @Composable () -> Unit = {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(if (compact) 12.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (s.phase == Phase.SUMMARIZING) SummaryProgressCard(s.summary)
+                        if (s.phase == Phase.SUMMARIZING) SummaryProgressCard(s.summary, s.mindMapping)
                         else Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(formatTime(s.elapsedMs),
                                 style = if (compact) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.displaySmall,
@@ -180,7 +180,7 @@ fun LiveScreen(onDone: (String?) -> Unit, onBack: () -> Unit) {
                         Text(if (compact) " 회의 종료" else " 종료하고 회의록 만들기", maxLines = 1)
                     }
                 }
-                if (s.phase == Phase.SUMMARIZING) OutlinedButton(onClick = { MeetingEngine.cancel() }) { Text("요약 중단") }
+                if (s.phase == Phase.SUMMARIZING) OutlinedButton(onClick = { MeetingEngine.cancel() }) { Text(if (s.mindMapping) "마인드맵 중단" else "요약 중단") }
             }
             // 녹취록 또는 생성 중인 회의록
             val contentPane: @Composable ColumnScope.() -> Unit = {
@@ -190,6 +190,7 @@ fun LiveScreen(onDone: (String?) -> Unit, onBack: () -> Unit) {
                     Text(
                         when {
                             su == null || su.phase == 0 -> "요약 모델 준비 중"
+                            s.mindMapping -> if (reading && su.readLines != null) "녹취록 읽는 중" else su.detail
                             reading -> if (su.readLines != null) "녹취록 읽는 중" else "구간 메모 모아 읽는 중"
                             su.phase == 2 -> "회의록 쓰는 중"
                             su.phase == 3 -> "회의록 완성 · 제목 정하는 중"

@@ -446,6 +446,17 @@ private fun LanguageCard(tick: Int) {
             if (style == MinutesStyle.FORMAL) "안건 · 안건별 논의 · 결정 사항 · 향후 조치 사항 · 기타 순서의 개조식(~함, ~하기로 함) 회의록입니다. 새로 만드는 회의록부터 적용됩니다."
             else "회의 요약 · 주요 논의 · 결정 사항 · 할 일 · 다음 회의 순서의 회의록입니다."
         )
+        HorizontalDivider()
+        var autoMap by remember { mutableStateOf(settings.autoMindMap) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("마인드맵도 함께 만들기", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                Text("회의록을 만든 뒤 AI가 녹취록을 한 번 더 읽고 주제별 문제·의견·결론의 흐름을 마인드맵으로 정리합니다. " +
+                    "회의가 끝난 뒤 기다리는 시간이 두 배 이상이 될 수 있습니다. 꺼 두어도 회의 화면의 '마인드맵'에서 필요할 때 만들 수 있습니다.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(autoMap, { autoMap = it; settings.autoMindMap = it })
+        }
     }
 }
 

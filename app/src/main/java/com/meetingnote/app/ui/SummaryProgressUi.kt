@@ -50,6 +50,7 @@ import com.meetingnote.app.formatTime
 import kotlinx.coroutines.delay
 
 private val STEPS = listOf("모델 준비", "녹취 분석", "회의록 작성", "제목 정하기")
+private val MAP_STEPS = listOf("모델 준비", "녹취 분석", "주제 정리")
 
 fun etaText(sec: Int?): String = when {
     sec == null -> "남은 시간 계산 중"
@@ -60,7 +61,7 @@ fun etaText(sec: Int?): String = when {
 
 /** 진행 중 화면 상단: 진행률 · 남은 시간 · 경과 · 단계 표시 */
 @Composable
-fun SummaryProgressCard(su: SummaryUi?) {
+fun SummaryProgressCard(su: SummaryUi?, mindMap: Boolean = false) {
     val s = su ?: SummaryUi()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(1000); now = System.currentTimeMillis() } }
@@ -84,18 +85,18 @@ fun SummaryProgressCard(su: SummaryUi?) {
         }
         if (s.fraction == null) LinearProgressIndicator(Modifier.fillMaxWidth().height(8.dp))
         else LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth().height(8.dp))
-        Stepper(s.phase)
+        Stepper(s.phase, if (mindMap) MAP_STEPS else STEPS)
     }
 }
 
-/** 4단계 표시: 끝난 단계 ✓, 진행 중인 단계는 숨쉬듯 깜빡임 */
+/** 단계 표시: 끝난 단계 ✓, 진행 중인 단계는 숨쉬듯 깜빡임 */
 @Composable
-private fun Stepper(active: Int) {
+private fun Stepper(active: Int, steps: List<String>) {
     val pulse = rememberInfiniteTransition(label = "pulse")
     val scale by pulse.animateFloat(0.85f, 1.15f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "s")
     val c = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-        STEPS.forEachIndexed { i, label ->
+        steps.forEachIndexed { i, label ->
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     // 왼쪽 연결선
@@ -113,7 +114,7 @@ private fun Stepper(active: Int) {
                         else Text("${i + 1}", style = MaterialTheme.typography.labelMedium,
                             color = if (cur) c.onPrimary else c.onSurfaceVariant, fontWeight = FontWeight.Bold)
                     }
-                    Box(Modifier.weight(1f).height(2.dp).background(if (i == STEPS.lastIndex) Color.Transparent else if (i < active) c.primary else c.outlineVariant))
+                    Box(Modifier.weight(1f).height(2.dp).background(if (i == steps.lastIndex) Color.Transparent else if (i < active) c.primary else c.outlineVariant))
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(label, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center,

@@ -51,7 +51,11 @@ data class EngineState(
     val refineEtaSec: Int? = null,
     /** 회의록 작성 진행 (단계·진행률·남은 시간) */
     val summary: SummaryUi? = null,
+    /** SUMMARIZING 단계에서 회의록이 아니라 마인드맵을 만드는 중 */
+    val mindMapping: Boolean = false,
 ) {
+    /** 화면·알림에 쓸 작업 이름 */
+    val summaryJob get() = if (mindMapping) "마인드맵 만드는 중" else "회의록 작성 중"
     val busy get() = phase != Phase.IDLE && phase != Phase.ERROR
 }
 
@@ -819,6 +823,68 @@ object MeetingEngine {
         scope.launch { summarizeInternal(meetingId) }
     }
 
+    /** 녹취록을 다시 읽어 내용 중심 마인드맵을 만든다 (회의록과 별개) */
+    fun makeMindMap(meetingId: String) {
+        if (_state.value.busy || checkingBlocks()) return
+        _state.value = EngineState(Phase.SUMMARIZING, meetingId = meetingId, lines = repo.loadTranscript(meetingId), mindMapping = true)
+        startService()
+        scope.launch {
+            withContext(inference) {
+                val spec = settings.llm
+                if (!models.isReady(spec)) {
+                    _state.update { it.copy(phase = Phase.ERROR, message = "요약 모델이 없습니다: ${spec.title}") }
+                    return@withContext
+                }
+                var llm: LlamaModel? = null
+                try {
+                    _state.update { it.copy(summary = SummaryUi()) }
+                    ErrorReporter.trail("마인드맵: 모델 로드 ${spec.id}")
+                    releaseSharedLlm()
+                    llm = loadLlm(spec)
+                    writeMindMap(meetingId, llm, spec)
+                    finishIdle()
+                } catch (e: SummaryCancelled) {
+                    ErrorReporter.trail("마인드맵 중단")
+                    finishIdle()
+                } catch (e: MindMapEmpty) {
+                    _state.update { it.copy(phase = Phase.ERROR, message = e.message) }
+                } catch (e: Throwable) {
+                    fail(e)
+                } finally {
+                    llm?.close()
+                    _state.update { it.copy(summary = null) }
+                }
+            }
+        }
+    }
+
+    /** 불러 둔 모델로 마인드맵을 만들어 저장 */
+    private suspend fun writeMindMap(id: String, llm: LlamaModel, spec: ModelSpec) {
+        val t0 = System.currentTimeMillis()
+        val speed = DeviceCheck.llmSpeed(spec)
+        val s = Summarizer(llm, spec, vocabulary = settings.vocabulary, lang = settings.minutesLang,
+            attendees = repo.get(id)?.attendees.orEmpty(),
+            tracker = SummaryTracker(speed.promptTps, speed.genTps, mindMap = true)).also { summarizer = it }
+        _state.update { it.copy(mindMapping = true, summaryText = "", summaryStage = "마인드맵 만드는 중") }
+        val ticker = summaryTicker(t0)
+        try {
+            val (md, stats) = s.mindMap(repo.loadTranscript(id)) { txt -> _state.update { it.copy(summaryText = txt) } }
+            repo.saveMindMap(id, md)
+            Log.i(TAG, "mind map done: ${(System.currentTimeMillis() - t0) / 1000}s, ${stats.sumOf { it.genTokens }} tokens")
+        } finally {
+            ticker.cancel()
+            summarizer = null
+        }
+    }
+
+    /** 진행 화면 갱신 (0.3초마다 추정치 계산: 네이티브 보고 사이를 속도로 보간) */
+    private fun summaryTicker(t0: Long) = scope.launch {
+        while (true) {
+            kotlinx.coroutines.delay(300)
+            summarizer?.let { sm -> _state.update { it.copy(summary = sm.tracker.snapshot().copy(startedAt = t0)) } }
+        }
+    }
+
     fun cancel() {
         summarizer?.cancel()
     }
@@ -835,17 +901,11 @@ object MeetingEngine {
             return@withContext SummaryResult.FAILED
         }
         val t0 = System.currentTimeMillis()
-        _state.update { it.copy(phase = Phase.SUMMARIZING, summaryText = "", summaryStage = "요약 모델 불러오는 중…", message = null,
+        _state.update { it.copy(phase = Phase.SUMMARIZING, mindMapping = false, summaryText = "", summaryStage = "요약 모델 불러오는 중…", message = null,
             summary = SummaryUi(startedAt = t0)) }
         val transcript = repo.loadTranscript(id).ifEmpty { _state.value.lines }
         var llm: LlamaModel? = null
-        // 진행 화면 갱신 (0.3초마다 추정치 계산: 네이티브 보고 사이를 속도로 보간)
-        val ticker = scope.launch {
-            while (true) {
-                kotlinx.coroutines.delay(300)
-                summarizer?.let { sm -> _state.update { it.copy(summary = sm.tracker.snapshot().copy(startedAt = t0)) } }
-            }
-        }
+        val ticker = summaryTicker(t0)
         try {
             ErrorReporter.trail("요약 모델 로드: ${spec.id}, 녹취 ${transcript.size}문장, 스레드 ${settings.threads}")
             // 통역용으로 이미 불러 둔 모델이 있으면 재사용 (다시 불러오는 시간 절약)
@@ -882,6 +942,14 @@ object MeetingEngine {
             // 제목 생성(수 초) 동안 사용자가 회의 정보를 바꿨을 수 있으므로 저장 직전에 다시 읽어 요약 결과 항목만 바꾼다
             repo.updateSummaryResult(id, modelUsed = spec.title, stats = statText, autoTitle = autoTitle)
             Log.i(TAG, "summary done: $statText")
+            // 회의록 먼저 보기의 첫 회의록(finish = false)은 곧 녹취록이 바뀌므로 건너뜀. 실패해도 회의록은 이미 저장됨
+            if (finish && settings.autoMindMap) {
+                ticker.cancel()
+                try { writeMindMap(id, llm, spec) }
+                catch (e: SummaryCancelled) { throw e }
+                catch (e: MindMapEmpty) { ErrorReporter.trail("마인드맵: 내용 부족") }
+                catch (e: Exception) { Log.e(TAG, "mind map failed", e); ErrorReporter.recordError(e) }
+            }
             if (finish) finishIdle()
             SummaryResult.DONE
         } catch (e: SummaryCancelled) {
@@ -977,6 +1045,10 @@ class Settings(context: Context) {
     var mindMapView: Boolean
         get() = prefs.getBoolean("mind_map_view", false)
         set(v) = prefs.edit().putBoolean("mind_map_view", v).apply()
+    /** 회의록을 만든 뒤 마인드맵도 이어서 만들기 (그만큼 오래 걸리므로 기본은 끔) */
+    var autoMindMap: Boolean
+        get() = prefs.getBoolean("auto_mind_map", false)
+        set(v) = prefs.edit().putBoolean("auto_mind_map", v).apply()
     /** 회의 후 정밀 인식 (large-v3-turbo 모델이 있을 때) */
     var refine: Boolean
         get() = prefs.getBoolean("refine", true)

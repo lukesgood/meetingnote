@@ -26,7 +26,7 @@ data class SummaryUi(
  * 전체 진행률과 남은 시간을 계산한다. 단계가 끝날 때마다 실제 속도로 보정하고,
  * 프롬프트 처리 중에는 네이티브 진행 보고 사이를 속도로 보간해 부드럽게 움직인다.
  */
-class SummaryTracker(promptTps: Double, genTps: Double) {
+class SummaryTracker(promptTps: Double, genTps: Double, private val mindMap: Boolean = false) {
     enum class Kind { READ, COMPRESS, FINAL, TITLE }
 
     class Step(
@@ -134,10 +134,11 @@ class SummaryTracker(promptTps: Double, genTps: Double) {
         val detail = when (c?.kind) {
             Kind.READ -> {
                 val n = all.filter { it.kind == Kind.READ }.indexOf(c) + 1
-                if (inGen) "구간 $n/$reads 메모 정리 중" else "구간 $n/$reads 녹취 읽는 중"
+                if (inGen) (if (mindMap) "구간 $n/$reads 주제 정리 중" else "구간 $n/$reads 메모 정리 중") else "구간 $n/$reads 녹취 읽는 중"
             }
             Kind.COMPRESS -> "구간 메모 압축 중"
-            Kind.FINAL -> if (inGen) "회의록 쓰는 중" else if (reads > 0) "구간 메모 모아 읽는 중" else "녹취록 읽는 중"
+            Kind.FINAL -> if (mindMap && reads > 0) "관련된 주제 묶는 중"
+                else if (inGen) (if (mindMap) "마인드맵 그리는 중" else "회의록 쓰는 중") else if (reads > 0) "구간 메모 모아 읽는 중" else "녹취록 읽는 중"
             Kind.TITLE -> "제목 정하는 중"
             null -> "마무리 중"
         }
